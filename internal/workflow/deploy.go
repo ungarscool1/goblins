@@ -17,6 +17,31 @@ func (m *machine) awaitingDeploy() bool {
 	return m.t.State == core.StateBlocked && m.t.Deploy != nil && m.t.Deploy.Approver == nil
 }
 
+// deployReason is why a task waits for a deployment to be approved.
+func deployReason(sha, env string) string {
+	return fmt.Sprintf("deploying %s to the %s environment waits for a person's approval",
+		short(sha), env)
+}
+
+// dropStaleDeployWait forgets a deployment waiting for approval once the task no longer
+// waits for it: blocked for another reason, sent back to planning, or moved on. Otherwise
+// `/goblins resume` would be refused, pointing at a commit that will never be deployed.
+func (m *machine) dropStaleDeployWait() {
+	d := m.t.Deploy
+	if d == nil || d.Approver != nil {
+		return
+	}
+	var p ValidatePayload
+	cur := m.t.CurrentJob
+	waiting := m.t.State == core.StateBlocked && cur != nil && cur.Kind == JobValidate &&
+		json.Unmarshal(cur.Payload, &p) == nil && p.SHA == d.SHA && !p.DeployApproved &&
+		strings.HasPrefix(m.t.Reason, "deploying "+short(d.SHA)+" ")
+	if !waiting {
+		m.t.Deploy = nil
+		m.changed = true
+	}
+}
+
 // awaitDeploy stops a task whose commit passed its checks, when the project wants a person
 // to approve each deployment to its environment. A commit already approved goes on: a later
 // validation of the same commit, such as the one on the pull request, is not asked again.
@@ -30,8 +55,7 @@ func (m *machine) awaitDeploy(res ValidateResult) {
 		return
 	}
 	env := res.Environment
-	reason := fmt.Sprintf("deploying %s to the %s environment waits for a person's approval",
-		short(p.SHA), env)
+	reason := deployReason(p.SHA, env)
 	m.interrupt(core.StateBlocked, reason, time.Time{})
 	m.progress("the checks passed on `" + short(p.SHA) + "`.")
 	key := m.comment(fmt.Sprintf("%sThe checks passed on `%s`. This project asks a person before each "+

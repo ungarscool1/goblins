@@ -411,6 +411,10 @@ func (s *Scheduler) record(bg context.Context, a attempt) {
 		return
 	}
 
+	// The attempt ends here without an outcome, as the job runs again: what its agents used
+	// still counts toward the task's budget.
+	s.recordUsage(bg, a, now)
+	a.usage = core.AgentUsage{} // counted once, by that event, whatever happens next
 	// Shutting down is not the job's fault: run it again on the next start.
 	if a.shuttingDown {
 		if err := s.Store.RequeueInterruptedJob(bg, job.ID, job.LeaseOwner, job.Attempt, now, "interrupted by shutdown"); err != nil {
@@ -442,6 +446,17 @@ func (s *Scheduler) record(bg context.Context, a attempt) {
 	s.updateHold(bg, log, job, runErr, now)
 	finish(core.JobFailed, core.JobOutcome{ErrorKind: kind, Message: message,
 		RetryAt: core.RetryAtOf(runErr)})
+}
+
+// recordUsage reports what a failed attempt's agents used, as an event of its own.
+func (s *Scheduler) recordUsage(bg context.Context, a attempt, now time.Time) {
+	if a.usage == (core.AgentUsage{}) {
+		return
+	}
+	if _, _, err := s.Store.AppendEvent(bg, workflow.JobUsageEvent(a.task, a.job, a.usage,
+		now)); err != nil {
+		a.log.Warn("cannot record what the attempt used", "err", err)
+	}
 }
 
 func (s *Scheduler) backoff(attempt int) time.Duration {

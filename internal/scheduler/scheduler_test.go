@@ -762,3 +762,32 @@ func TestAgentUsageReachesTheTask(t *testing.T) {
 		t.Fatalf("tokens used = %d, want 425", got)
 	}
 }
+
+// Attempts that fail and run again count too, once each.
+func TestUsageOfRetriedAttemptsCounts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.sched.Cfg.RetryBase = time.Minute
+	var calls atomic.Int64
+	e.sched.Handlers[workflow.JobPlan] = func(_ context.Context, jc scheduler.JobContext) (any, error) {
+		jc.Used(core.AgentUsage{InputTokens: 10})
+		if calls.Add(1) < 3 {
+			return nil, core.Errorf(core.KindTransient, "x", "try later")
+		}
+		return workflow.PlanResult{Questions: []string{"Why?"}}, nil
+	}
+	if _, err := e.sched.Inbox.Accept(ctx, "src", []core.Event{issueEvent("1")}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		e.sched.Step(ctx)
+		e.tick(3 * time.Minute)
+	}
+	e.sched.Step(ctx)
+	if calls.Load() != 3 {
+		t.Fatalf("calls = %d", calls.Load())
+	}
+	if got := e.task("1").TokensUsed; got != 30 {
+		t.Fatalf("tokens used = %d, want 30", got)
+	}
+}

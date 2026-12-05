@@ -170,7 +170,7 @@ type machine struct {
 }
 
 func (m *machine) decision() Decision {
-	m.holdOverBudget()
+	m.tidy()
 	if m.syncStatus(); !m.changed {
 		return Decision{Ignored: m.ignored}
 	}
@@ -527,6 +527,7 @@ func (m *machine) onJobFinished() {
 		m.onSideJob(o)
 		return
 	}
+	m.count(o) // what a job used counts, whether or not its result still applies
 	// Results of superseded or cancelled jobs must never advance the task.
 	if m.t.CurrentJob == nil || o.Key != m.t.CurrentJob.IdempotencyKey {
 		m.ignore("outcome of a superseded job")
@@ -538,7 +539,6 @@ func (m *machine) onJobFinished() {
 		m.ignore("outcome arrived while paused")
 		return
 	}
-	m.count(o)
 	if !o.OK {
 		m.onJobFailed(o)
 		return

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -10,12 +11,20 @@ import (
 // agentKinds are the jobs that run agents at length, which a token budget holds back.
 var agentKinds = []core.JobKind{JobPlan, JobImplement, JobReview, JobTriage}
 
-// count adds what a job's agents reported using to the task.
+// count adds what a job's agents reported using to the task, even when the job was superseded
+// or the task paused meanwhile: the tokens were spent all the same.
 func (m *machine) count(o *core.JobOutcome) {
 	if n := o.Usage.InputTokens + o.Usage.OutputTokens; n > 0 {
 		m.t.TokensUsed += n
 		m.changed = true
+		m.reason = cmp.Or(m.reason, fmt.Sprintf("its agents reported using %d tokens", n))
 	}
+}
+
+// tidy keeps what a decision leaves consistent, whatever path it took.
+func (m *machine) tidy() {
+	m.dropStaleDeployWait()
+	m.holdOverBudget()
 }
 
 // holdOverBudget keeps a task that used up its token budget from starting more agent work.

@@ -71,8 +71,14 @@ implementing, triage, review and describing alike, adds what its CLI reported, i
 together. Once a task reaches its budget, it stops as `blocked` before its next planning,
 implementation, review or triage job, and that job is kept: `/goblins resume`, or
 `/goblins retry` on a failed task, runs it with another budget of the same size. Nothing is
-estimated: a CLI that reports no usage spends none of the budget, and an attempt retried after a
-transient error counts only its last try.
+estimated: a CLI that reports no usage spends none of the budget. Every attempt counts, one
+retried after a transient error or a restart included, and so does a run whose result no longer
+applies, such as one a pause or new input superseded.
+
+**Size it from what your agents report.** Claude's input tokens include prompt cache reads and
+writes, which are most of the count: a planning run that answers in a few thousand tokens can
+report tens of thousands of input tokens. `goblins_agent_tokens_total` and the `usage` lines of a
+task's transcript show what tasks actually use.
 
 ## Allow-listed tools
 
