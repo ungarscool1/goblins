@@ -31,7 +31,9 @@ projects:
 `repository` reads the project's own documentation through its SCM's API, at the commit the task
 works from (the latest of the base branch before the first implementation), with no checkout:
 links, submodules and paths outside the repository are not files there. Patterns are relative,
-and `dir/**/*.md` matches Markdown at any depth under `dir`. Files are fetched once by content
+and `**` matches any number of folders, none included: `dir/**/*.md` is Markdown at any depth
+under `dir`, and `**/adr/*.md` is Markdown in any `adr` folder. A document's revision is its
+content's ID, so a memory citing it is flagged only when that file changed. Files are fetched once by content
 and kept in memory, so later runs read only what changed. A search reads at most 500 matching
 files of 256 KiB each, and fetches at most 100 new ones. It needs the `scm.files` capability,
 which the GitHub provider has; name `repo` in `required` to make it required.

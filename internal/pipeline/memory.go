@@ -29,31 +29,30 @@ type RepositoryDocs struct {
 
 // MemorySources are a project's knowledge sources as a task on its base branch's latest commit
 // would read them now.
-func MemorySources(ctx context.Context, pr *Project) ([]memory.Source, error) {
+func MemorySources(pr *Project) []memory.Source {
 	if pr.Memory == nil {
-		return nil, nil
+		return nil
 	}
-	return sources(ctx, pr, core.Task{})
+	return sources(pr, core.Task{})
 }
 
 // sources are a run's knowledge sources: the project's, and its repository's documentation at
 // the commit the task works from, or else the base branch's latest.
-func sources(ctx context.Context, pr *Project, task core.Task) ([]memory.Source, error) {
+func sources(pr *Project, task core.Task) []memory.Source {
 	r := pr.Memory.Repository
 	if r == nil {
-		return pr.Memory.Sources, nil
+		return pr.Memory.Sources
 	}
-	ref := task.BaseSHA
-	if ref == "" {
-		sha, err := pr.SCM.ResolveBranch(ctx, pr.Repo, pr.BaseBranch)
-		if err != nil {
-			return nil, err
+	src := memory.Repository{Reader: r.Reader, Repo: pr.Repo, Ref: task.BaseSHA, Globs: r.Globs,
+		Cache: r.Cache}
+	if src.Ref == "" {
+		// Found by the search, so a failure stops only a run that requires the source.
+		src.Resolve = func(ctx context.Context) (string, error) {
+			return pr.SCM.ResolveBranch(ctx, pr.Repo, pr.BaseBranch)
 		}
-		ref = sha
 	}
 	return append(slices.Clone(pr.Memory.Sources), memory.Source{Name: "repo",
-		Required: r.Required, Source: memory.Repository{Reader: r.Reader, Repo: pr.Repo, Ref: ref,
-			Globs: r.Globs, Cache: r.Cache}}), nil
+		Required: r.Required, Source: src})
 }
 
 // namespaces are where a project's memories live: its own, and its installation's. Nothing of
@@ -71,12 +70,8 @@ func (p *Pipeline) addMemory(ctx context.Context, jc scheduler.JobContext, role 
 		return nil
 	}
 	text := jc.Task.Title + "\n" + req.Prompt[:min(len(req.Prompt), 6000)]
-	sources, err := sources(ctx, pr, jc.Task)
-	if err != nil {
-		return err
-	}
 	pack, err := memory.Build(ctx, memory.Request{Namespaces: p.namespaces(jc.Task.Project),
-		Store: p.Memories, Sources: sources, Text: text, Budget: pr.Memory.Budget,
+		Store: p.Memories, Sources: sources(pr, jc.Task), Text: text, Budget: pr.Memory.Budget,
 		Now: time.Now()})
 	if err != nil {
 		return err

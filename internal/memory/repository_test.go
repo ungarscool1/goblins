@@ -53,8 +53,9 @@ func TestRepositoryDocsAreReadAtTheCommitOnce(t *testing.T) {
 	for _, d := range docs {
 		got = append(got, d.ID+"@"+d.Revision)
 	}
-	if strings.Join(got, " ") != "docs/adr/0004-locks.md@abc123 README.md@abc123" &&
-		strings.Join(got, " ") != "README.md@abc123 docs/adr/0004-locks.md@abc123" {
+	// A document's revision is its content's, whatever commit it was read at.
+	if strings.Join(got, " ") != "docs/adr/0004-locks.md@blob-docs/ad README.md@blob-README." &&
+		strings.Join(got, " ") != "README.md@blob-README. docs/adr/0004-locks.md@blob-docs/ad" {
 		t.Fatalf("docs = %v", got)
 	}
 	if docs[0].Title == "" || strings.Contains(strings.Join(got, " "), "src/") {
@@ -72,10 +73,12 @@ func TestRepositoryDocsAreReadAtTheCommitOnce(t *testing.T) {
 }
 
 func TestMatchGlob(t *testing.T) {
-	globs := []string{"README.md", "docs/**/*.md"}
+	globs := []string{"README.md", "docs/**/*.md", "**/adr/*.md", "guides/**"}
 	for p, want := range map[string]bool{
 		"README.md": true, "docs/a.md": true, "docs/adr/b.md": true,
 		"x/README.md": false, "docs.md": false, "src/docs/a.md": false, "docs/a.txt": false,
+		"adr/1.md": true, "src/x/adr/2.md": true, "src/adr/x/3.md": false, "adr.md": false,
+		"guides/a/b.txt": true,
 	} {
 		if got := memory.MatchGlob(globs, p); got != want {
 			t.Errorf("%s: %v, want %v", p, got, want)
@@ -102,5 +105,23 @@ func TestAMemoryWhoseSourceChangedIsFlagged(t *testing.T) {
 	}
 	if !strings.Contains(pack.Text(), "CHANGED SOURCE") || len(pack.Items) != 2 {
 		t.Fatalf("pack:\n%s", pack.Text())
+	}
+}
+
+// A repository source that cannot find its commit is skipped with a warning when it is optional,
+// and stops the run when it is required.
+func TestAnUnresolvedBranchFailsOnlyARequiredSource(t *testing.T) {
+	r := &repoReader{reads: map[string]int{}, files: map[string]string{"README.md": "# Invoices"}}
+	repo := memory.Repository{Reader: r, Repo: core.RepoRef{Slug: "o/r"},
+		Resolve: func(context.Context) (string, error) {
+			return "", core.Errorf(core.KindTransient, "test", "branch lookup failed")
+		}}
+	for _, required := range []bool{false, true} {
+		pack, err := memory.Build(context.Background(), memory.Request{
+			Namespaces: []string{"work/billing"}, Store: store(t), Text: "invoices", Now: now,
+			Sources: []memory.Source{{Name: "repo", Required: required, Source: repo}}})
+		if required != (err != nil) || !required && len(pack.Warnings) != 1 {
+			t.Fatalf("required %v: err %v, warnings %v", required, err, pack.Warnings)
+		}
 	}
 }

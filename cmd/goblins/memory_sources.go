@@ -68,10 +68,7 @@ func memorySources(ctx context.Context, cfg config.Config, o app.Options,
 		_, _ = fmt.Fprintf(out, "memory is off for project %s\n", f.project)
 		return nil
 	}
-	srcs, err := pipeline.MemorySources(ctx, pr)
-	if err != nil {
-		return err
-	}
+	srcs := pipeline.MemorySources(pr)
 	terms := memory.Terms(cmp.Or(f.text, pr.ID))
 	if len(srcs) == 0 {
 		_, _ = fmt.Fprintln(out, "no knowledge sources: agents get accepted memories only")
