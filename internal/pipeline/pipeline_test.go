@@ -698,6 +698,32 @@ func TestPublishingDescribesThePushedDiff(t *testing.T) {
 	}
 }
 
+// The describer's tokens count toward the task's budget, and the transcript shows them, so that
+// it accounts for everything the budget counted.
+func TestTheDescribersUsageIsCountedAndShown(t *testing.T) {
+	w := setup(t)
+	w.project.Describer = pipeline.Stage{Agent: fake.NewAgent("describer", fake.AgentStep{
+		Output: "no description", Usage: core.AgentUsage{InputTokens: 700, OutputTokens: 7}}),
+		Runtime: w.rt}
+	w.agent.Script(fake.AgentStep{Output: designJSON("from the design")})
+	w.open()
+	w.say(maintainer, "/approve-design 1")
+	w.want(core.StateCompleted)
+	if got := w.task().TokensUsed; got < 707 {
+		t.Fatalf("tokens used = %d, want the describer's 707 counted", got)
+	}
+	entries, err := w.store.ListTranscript(context.Background(), w.taskID(), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Kind == "usage" && strings.HasPrefix(e.Text, "700 input tokens, 7 output tokens") {
+			return
+		}
+	}
+	t.Fatalf("no usage line for the describer in %+v", entries)
+}
+
 func TestPublishingGoesOnWithoutADescription(t *testing.T) {
 	w, _ := describing(t, "not what was asked for")
 	body := w.w.PullRequestBody(w.w.PullRequests()[0].Head)

@@ -226,7 +226,7 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 			workflow.ReviewPromptVersion, r.Info().Name)
 		req.WorkloadName = workloadName(jc, "review-"+strconv.Itoa(i))
 		res, err = r.Review(ctx, req)
-		jc.Used(res.Usage)
+		used(jc, res.Usage)
 		if err == nil {
 			res.Provider = cmp.Or(res.Provider, r.Info().Name)
 			reviewed = true
