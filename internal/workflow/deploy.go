@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,17 @@ func (m *machine) dropStaleDeployWait() {
 		m.t.Deploy = nil
 		m.changed = true
 	}
+}
+
+// onEditWhileAwaitingDeploy replans at once, as an edit during implementation does: the commit
+// waiting no longer answers what was asked, and nothing else held the task.
+func (m *machine) onEditWhileAwaitingDeploy() {
+	m.t.Approval = nil
+	m.cancel = slices.Clone(mainKinds)
+	m.progress("the requirements changed, so the approval of this design no longer applies and " +
+		short(m.t.Deploy.SHA) + " will not be deployed. Goblins will revise the design and ask again.")
+	m.replanOnResume()
+	m.resume("requirements changed after approval")
 }
 
 // awaitDeploy stops a task whose commit passed its checks, when the project wants a person
