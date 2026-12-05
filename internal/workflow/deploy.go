@@ -43,15 +43,16 @@ func (m *machine) dropStaleDeployWait() {
 	}
 }
 
-// onEditWhileAwaitingDeploy replans at once, as an edit during implementation does: the commit
-// waiting no longer answers what was asked, and nothing else held the task.
+// onEditWhileAwaitingDeploy voids the waiting deployment and the design's approval: the commit
+// no longer answers what was asked. The task stays blocked, as any paused task an edit reaches
+// does, and says so; resuming revises the design.
 func (m *machine) onEditWhileAwaitingDeploy() {
+	sha := short(m.t.Deploy.SHA)
 	m.t.Approval = nil
 	m.cancel = slices.Clone(mainKinds)
-	m.progress("the requirements changed, so the approval of this design no longer applies and " +
-		short(m.t.Deploy.SHA) + " will not be deployed. Goblins will revise the design and ask again.")
 	m.replanOnResume()
-	m.resume("requirements changed after approval")
+	m.block("the requirements changed while " + sha + " waited for its deployment approval, " +
+		"so it will not be deployed and the design needs revising")
 }
 
 // awaitDeploy stops a task whose commit passed its checks, when the project wants a person

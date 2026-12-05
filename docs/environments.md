@@ -89,6 +89,10 @@ the same commit checked again later, such as on the pull request, does not. `/go
 does not deploy: it says to use `/goblins deploy`. This holds for unattended tasks too, as the
 approval profile only covers designs.
 
+If the requirements change while a commit waits, that commit is never deployed and the design's
+approval no longer applies. The task stays `blocked` and says why; `/goblins resume` revises the
+design, and the new commit asks again.
+
 ## Interruptions
 
 A step marked `idempotent` runs again after a crash or a lost worker. One that is not, and is not

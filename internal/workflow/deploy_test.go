@@ -117,15 +117,22 @@ func TestAnOverBudgetTaskStopsBeforeMoreAgentWork(t *testing.T) {
 
 // Once the task no longer waits for the deployment, such as after its requirements changed,
 // the request is forgotten, and resuming does what it would do otherwise.
-func TestAnEditWhileADeploymentWaitsReplansAtOnce(t *testing.T) {
+func TestAnEditWhileADeploymentWaitsVoidsIt(t *testing.T) {
 	d := awaitingDeployment(t)
 	edit := core.Event{Project: "p", Type: core.EventIssueEdited, Subject: subj, Actor: maintainer,
 		Issue: &core.Issue{Title: "new", Body: "changed", Open: true}}
 	e := Decide(d.Task, edit, writeFacts(), DefaultPolicy())
-	mustState(t, e, core.StateInvestigating)
-	if !hasJob(e, JobPlan) || e.Task.Deploy != nil || e.Task.Approval != nil ||
-		e.Task.ResumeState != "" || e.Task.Reason != "" {
-		t.Fatalf("the edit left the deployment waiting: %+v, jobs %v", e.Task, kinds(e))
+	mustState(t, e, core.StateBlocked)
+	if e.Task.Deploy != nil || e.Task.Approval != nil || e.Task.ResumeState != core.StateInvestigating ||
+		!strings.Contains(e.Task.Reason, "requirements changed") ||
+		!CheckTransition(e.From, e.Task.State, d.Task.ResumeState) {
+		t.Fatalf("the edit left the deployment waiting: %+v", e.Task)
+	}
+	r := Decide(e.Task, comment(maintainer, "/goblins resume", t0.Add(time.Hour)), writeFacts(),
+		DefaultPolicy())
+	mustState(t, r, core.StateInvestigating)
+	if !hasJob(r, JobPlan) || !CheckTransition(r.From, r.Task.State, e.Task.ResumeState) {
+		t.Fatalf("resume: %v", kinds(r))
 	}
 	gone := Decide(e.Task, comment(maintainer, "/goblins deploy "+deploySHA[:7],
 		t0.Add(time.Hour)), writeFacts(), DefaultPolicy())
