@@ -65,7 +65,7 @@ func TestIssueToDraftPullRequestInContainers(t *testing.T) {
 // The same scenario, billed to an API key.
 func TestAPIKeyIssueToDraftPullRequestInContainers(t *testing.T) {
 	t.Setenv("E2E_API_KEY", apiTestKey)
-	issueToDraftInContainers(t, "billing: api, api_key_env: E2E_API_KEY, session_volume: %s",
+	issueToDraftInContainers(t, "billing_mode: api_key, api_key_env: E2E_API_KEY, session_volume: %s",
 		"ENV API_KEY=["+apiTestKey+"] AUTH_TOKEN=[] GITPW=[]")
 }
 

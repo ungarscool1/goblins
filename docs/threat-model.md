@@ -8,7 +8,7 @@ it protects, how, and what it does not.
 | Asset                    | Where it lives                     | Impact if taken                    |
 | ------------------------ | ---------------------------------- | ---------------------------------- |
 | Agent subscription login | Agent config volume, or env token  | Use of your account and its usage  |
-| Model API key, only with `billing: api` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
+| Model API key, only with `billing_mode: api_key` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
 | GitHub App private key   | Orchestrator only                  | Access to all installed repositories |
 | Installation tokens      | Orchestrator; prepare and publish workloads | One repository, about an hour |
 | Webhook secret           | Orchestrator                       | Forged events; still subject to permission checks |
@@ -58,7 +58,7 @@ GitHub, Anthropic or Docker being compromised.
 | Secret values readable in pod specs   | Secrets are Secret objects referenced by key, owned by the pod | Go code, Kubernetes |
 | Forged or replayed webhook            | HMAC checked first, repository allow-list, idempotent event identity | Go code |
 | Comment loop with itself              | Automation's comments are ignored                            | Go code     |
-| Paid API fallback                     | Billing variables unset, API key options refused without `billing: api`, API-keyed sessions discarded, reviewers mixing subscriptions and keys refused at startup | Go code, wrapper |
+| Paid API fallback                     | Billing variables unset, API key options refused without `billing_mode: api_key`, API-keyed sessions discarded, reviewers mixing subscriptions and keys refused at startup | Go code, wrapper |
 | An API key agent uses or sends another credential | Only the configured key is passed; other credentials and custom endpoints are unset; a run reporting any other source is discarded | Go code, wrapper |
 | A repository steals the API key through CLI settings, hooks or MCP | Restricted mode ignores them, and file tools cannot read the process environment. Checked with a canary key ([ADR 0011](adr/0011-claude-api-key-opt-in.md)) | CLI restricted mode |
 | Runaway cost                          | Concurrency limits, bounded loops, deadlines, pause on quota, a token budget per task (`max_task_tokens`) | Go code |

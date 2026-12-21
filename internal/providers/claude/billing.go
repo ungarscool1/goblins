@@ -9,8 +9,8 @@ import (
 	"github.com/ungarscool1/goblins/internal/providers"
 )
 
-// An API key is used only by an agent that says `billing: api` and names one (ADR 0011). The
-// guards of the other agents do not change: they still refuse any key.
+// An API key is used only by an agent that says `billing_mode: api_key` and names one (ADR 0011).
+// The guards of the other agents do not change: they still refuse any key.
 
 const (
 	keyEnv               = "ANTHROPIC_API_KEY"
@@ -42,16 +42,19 @@ func credentials(deps providers.Deps, opts providers.Options) (Options, error) {
 	given := func(k string) bool { v, ok := opts[k]; return ok && v != nil && v != "" }
 	if given("api_key") {
 		return Options{}, invalid("an API key cannot be written in the configuration; " +
-			"use api_key_env or api_key_file, with billing: api")
+			"use api_key_env or api_key_file, with billing_mode: api_key")
 	}
-	mode, set := opts["billing"]
+	mode, set := opts["billing_mode"]
 	switch {
 	case !set || mode == string(core.BillingSubscription):
 		return subscriptionLogin(deps, opts, given)
-	case mode == string(core.BillingAPI):
+	case mode == string(core.BillingAPIKey):
 		return apiKey(deps, opts, given)
+	case mode == string(core.BillingNone):
+		return Options{}, invalid("billing_mode: none is for models that bill nobody, such as " +
+			"local ones, and Claude always bills someone; use subscription, the default, or api_key")
 	}
-	return Options{}, invalid("billing must be subscription, the default, or api")
+	return Options{}, invalid("billing_mode must be subscription, the default, or api_key")
 }
 
 func subscriptionLogin(deps providers.Deps, opts providers.Options,
@@ -59,10 +62,10 @@ func subscriptionLogin(deps providers.Deps, opts providers.Options,
 	if given("api_key_env") || given("api_key_file") {
 		return Options{}, invalid("model API keys are not used under a subscription login, " +
 			"so that nothing bills an API account by accident. Remove the key, or set " +
-			"billing: api to pay for every token")
+			"billing_mode: api_key to pay for every token")
 	}
 	if given("session_volume") {
-		return Options{}, invalid("session_volume is for billing: api; a subscription login " +
+		return Options{}, invalid("session_volume is for billing_mode: api_key; a subscription login " +
 			"and its sessions are in config_volume")
 	}
 	tok, err := opts.Secret(deps, "oauth_token")
@@ -74,15 +77,15 @@ func apiKey(deps providers.Deps, opts providers.Options,
 	given func(string) bool) (Options, error) {
 	switch env, file := given("api_key_env"), given("api_key_file"); {
 	case given("oauth_token") || given("oauth_token_env") || given("oauth_token_file"):
-		return Options{}, invalid("billing: api cannot be combined with a subscription token; " +
+		return Options{}, invalid("billing_mode: api_key cannot be combined with a subscription token; " +
 			"remove oauth_token_*")
 	case given("config_volume"):
-		return Options{}, invalid("billing: api never mounts a subscription login; remove " +
+		return Options{}, invalid("billing_mode: api_key never mounts a subscription login; remove " +
 			"config_volume, and use session_volume to name the volume for sessions")
 	case env && file:
 		return Options{}, invalid("name one API key, with api_key_env or api_key_file, not both")
 	case !env && !file:
-		return Options{}, invalid("billing: api needs a key, from api_key_env or api_key_file")
+		return Options{}, invalid("billing_mode: api_key needs a key, from api_key_env or api_key_file")
 	case env && !envName.MatchString(opts.String("api_key_env")):
 		// Never repeated in the message: this may be a key pasted in the wrong place.
 		return Options{}, invalid("api_key_env must be the name of an environment variable, " +
@@ -96,15 +99,15 @@ func apiKey(deps providers.Deps, opts providers.Options,
 	case v == "":
 		return Options{}, invalid("the API key that api_key_env or api_key_file names is empty")
 	case strings.HasPrefix(v, "sk-ant-oat"):
-		return Options{}, invalid("billing: api was given a subscription token, not an API key")
+		return Options{}, invalid("billing_mode: api_key was given a subscription token, not an API key")
 	default:
 		key = core.NewSecret(v)
 	}
-	return Options{Billing: core.BillingAPI, APIKey: key,
+	return Options{Billing: core.BillingAPIKey, APIKey: key,
 		ConfigVolume: opts.String("session_volume")}, nil
 }
 
-func (o Options) billsKey() bool { return o.Billing == core.BillingAPI }
+func (o Options) billsKey() bool { return o.Billing == core.BillingAPIKey }
 
 func (o Options) defaultVolume() string {
 	if o.billsKey() {

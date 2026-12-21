@@ -9,8 +9,8 @@ type Billing string
 const (
 	// BillingSubscription draws on a plan a person logged in with.
 	BillingSubscription Billing = "subscription"
-	// BillingAPI pays for every token.
-	BillingAPI Billing = "api"
+	// BillingAPIKey pays for every token.
+	BillingAPIKey Billing = "api_key"
 	// BillingNone bills nobody, such as a model the operator hosts.
 	BillingNone Billing = "none"
 )
@@ -18,7 +18,7 @@ const (
 // CheckBilling refuses an agent that does not say who pays for it, rather than guessing.
 func CheckBilling(a ProviderInfo) error {
 	switch a.Billing {
-	case BillingSubscription, BillingAPI, BillingNone:
+	case BillingSubscription, BillingAPIKey, BillingNone:
 		return nil
 	}
 	return Errorf(KindInvalid, "billing.check", "agent %q (%s) does not say how it is billed",
@@ -32,7 +32,7 @@ func CheckTakeover(agents []ProviderInfo) error {
 	with := func(b Billing) int {
 		return slices.IndexFunc(agents, func(a ProviderInfo) bool { return a.Billing == b })
 	}
-	sub, api := with(BillingSubscription), with(BillingAPI)
+	sub, api := with(BillingSubscription), with(BillingAPIKey)
 	if sub < 0 || api < 0 {
 		return nil
 	}

@@ -45,7 +45,7 @@ agents:
     max_concurrent: 1
     options:
       image: goblins-agent-claude:dev
-      billing: api
+      billing_mode: api_key
       api_key_file: /run/secrets/anthropic-key   # or api_key_env: MY_VARIABLE
       session_volume: goblins-personal-claude-sessions
 ```
@@ -57,12 +57,12 @@ agents:
    chart's `existingSecret` on Kubernetes. Never in `goblins.yaml`.
 4. Set `policy.max_task_tokens` to bound each task, and consider the
    [egress proxy](docker-runtime.md).
-5. Run `goblins doctor`. It says `billing: api`, and that the key is configured. It cannot say whether
-   Anthropic accepts the key, as only a paid call can.
+5. Run `goblins doctor`. It says `billing_mode: api_key`, and that the key is configured. It
+   cannot say whether Anthropic accepts the key, as only a paid call can.
 
-`billing` and one key reference are both required. Goblins refuses to start with a key but no
-`billing: api`, `billing: api` but no key, both key references, or a key next to `oauth_token_*` or
-`config_volume`.
+`billing_mode` and one key reference are both required. Goblins refuses to start with a key but no
+`billing_mode: api_key`, `billing_mode: api_key` but no key, both key references, or a key next to
+`oauth_token_*` or `config_volume`. It also refuses `billing_mode: none`, which is for local models.
 
 - **No fallback.** An invalid key, exhausted credit or a rate limit pauses the task, and nothing moves
   to another agent. A `stages.reviewers` list cannot mix subscription and API agents, as each reviewer
@@ -84,9 +84,9 @@ agents:
 | `image`            | Required. Agent image; see `deploy/images/agent-claude`        |
 | `config_volume`    | Volume with the login and session data; give each installation its own |
 | `oauth_token_env`, `oauth_token_file` | Optional subscription token from `claude setup-token` |
-| `billing`          | `subscription`, the default, or `api`                          |
-| `api_key_env`, `api_key_file` | Where the API key is. One of them, only with `billing: api` |
-| `session_volume`   | With `billing: api`, the volume for sessions. `goblins-claude-sessions` by default |
+| `billing_mode`     | `subscription`, the default, or `api_key`                      |
+| `api_key_env`, `api_key_file` | Where the API key is. One of them, only with `billing_mode: api_key` |
+| `session_volume`   | With `billing_mode: api_key`, the volume for sessions. `goblins-claude-sessions` by default |
 | `memory_mb`, `cpus`, `pids` | Resource limits                                       |
 
 Choose model and effort per stage in the project, using an alias the installed CLI
@@ -123,18 +123,18 @@ missing, the adapter refuses to run and the task becomes `blocked`.
 
 ### Not billing an API account
 
-Unless an agent says `billing: api`:
+Unless an agent says `billing_mode: api_key`:
 
 - The wrapper unsets `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   and the Bedrock, Vertex and Foundry switches before starting the CLI, whatever the image
   sets. Workloads inherit nothing from the orchestrator's environment.
-- The configuration refuses `api_key*` options without `billing: api`.
+- The configuration refuses `api_key*` options without `billing_mode: api_key`.
 - If the CLI's init event reports an API key source, the run is discarded and the task
   pauses for a person.
 - `AuthStatus` calls `claude auth status`, which costs no usage, and reports anything other
   than a first-party subscription login as unusable.
 
-With `billing: api`, the same guards protect the configured key instead: it is the only credential the
+With `billing_mode: api_key`, the same guards protect the configured key instead: it is the only credential the
 run gets, every other one and every custom endpoint is unset, and a run that does not report
 `ANTHROPIC_API_KEY` as its source is discarded.
 
@@ -158,8 +158,8 @@ mode, run the opt-in smoke test. **It spends a small amount of subscription usag
 GOBLINS_SMOKE_CLAUDE=1 go test -tags smoke -run ClaudeSmoke -v ./test/integration/
 ```
 
-To check `billing: api` with a real key and the agent image, including resume. **It costs money**: expect
-a few cents, and the test prints the CLI's estimate. It has not been run yet.
+To check `billing_mode: api_key` with a real key and the agent image, including resume. **It costs
+money**: expect a few cents, and the test prints the CLI's estimate. It has not been run yet.
 
 ```bash
 GOBLINS_SMOKE_CLAUDE_API=spend-money GOBLINS_SMOKE_API_KEY_FILE=/path/to/key go test -tags smoke -run ClaudeAPISmoke -v ./test/integration/

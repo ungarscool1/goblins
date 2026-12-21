@@ -45,7 +45,7 @@ func TestClaudeAPISmoke(t *testing.T) {
 	reg := providers.NewRegistry()
 	claude.Register(reg)
 	agent, err := providers.As[core.AgentProvider](reg, providers.KindAgent, "claude-cli", "smoke",
-		providers.Deps{}, providers.Options{"billing": "api", "api_key_file": keyFile,
+		providers.Deps{}, providers.Options{"billing_mode": "api_key", "api_key_file": keyFile,
 			"session_volume": volume,
 			"image":          cmp.Or(os.Getenv("GOBLINS_SMOKE_AGENT_IMAGE"), "goblins-agent-claude:dev")})
 	if err != nil {

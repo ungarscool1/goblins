@@ -31,7 +31,7 @@ func keyAgent(t *testing.T, scenario, extra string) (*claude.Agent, *fake.Proces
 		t.Fatal(err)
 	}
 	return claude.New("claude-api", claude.Options{Image: "img", Executable: exe,
-			ConfigVolume: "config", Billing: core.BillingAPI, APIKey: core.NewSecret(testKey)}),
+			ConfigVolume: "config", Billing: core.BillingAPIKey, APIKey: core.NewSecret(testKey)}),
 		fake.NewProcessRuntime("proc", t.TempDir(), fakeBinDir(t))
 }
 
@@ -73,7 +73,7 @@ func TestAPIKeyIsTheOnlyCredentialOfARun(t *testing.T) {
 			t.Errorf("%s shows the key", spec.Name)
 		}
 	}
-	if a.Info().Billing != core.BillingAPI {
+	if a.Info().Billing != core.BillingAPIKey {
 		t.Fatalf("billing = %q", a.Info().Billing)
 	}
 }
@@ -194,25 +194,25 @@ func TestAmbiguousBillingIsRefused(t *testing.T) {
 		opts providers.Options
 		want string
 	}{
-		{providers.Options{"api_key_env": "KEY"}, "billing: api"},
-		{providers.Options{"api_key_file": keyFile}, "billing: api"},
-		{providers.Options{"billing": "subscription", "api_key_env": "KEY"}, "billing: api"},
-		{providers.Options{"billing": "api"}, "needs a key"},
-		{providers.Options{"billing": "api", "api_key_env": ""}, "needs a key"},
-		{providers.Options{"billing": "api", "api_key_env": "KEY", "api_key_file": keyFile}, "not both"},
-		{providers.Options{"billing": "api", "api_key_env": "KEY", "oauth_token_env": "TOKEN"}, "oauth_token"},
-		{providers.Options{"billing": "api", "api_key_env": "KEY", "oauth_token_file": keyFile}, "oauth_token"},
-		{providers.Options{"billing": "api", "api_key_env": "KEY", "config_volume": "v"}, "session_volume"},
-		{providers.Options{"billing": "api", "api_key": testKey}, "cannot be written"},
-		{providers.Options{"billing": "api", "api_key_env": testKey}, "not a key"},
-		{providers.Options{"billing": "api", "api_key_env": "UNSET"}, "UNSET"},
-		{providers.Options{"billing": "api", "api_key_env": "TOKEN"}, "subscription token"},
-		{providers.Options{"billing": "api", "api_key_file": empty}, "empty"},
-		{providers.Options{"billing": "api_key", "api_key_env": "KEY"}, "must be subscription"},
-		{providers.Options{"billing": "none"}, "must be subscription"},
-		{providers.Options{"billing": true, "api_key_env": "KEY"}, "must be subscription"},
-		{providers.Options{"billing": nil}, "must be subscription"},
-		{providers.Options{"session_volume": "v"}, "billing: api"},
+		{providers.Options{"api_key_env": "KEY"}, "billing_mode: api_key"},
+		{providers.Options{"api_key_file": keyFile}, "billing_mode: api_key"},
+		{providers.Options{"billing_mode": "subscription", "api_key_env": "KEY"}, "billing_mode: api_key"},
+		{providers.Options{"billing_mode": "api_key"}, "needs a key"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": ""}, "needs a key"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "KEY", "api_key_file": keyFile}, "not both"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "KEY", "oauth_token_env": "TOKEN"}, "oauth_token"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "KEY", "oauth_token_file": keyFile}, "oauth_token"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "KEY", "config_volume": "v"}, "session_volume"},
+		{providers.Options{"billing_mode": "api_key", "api_key": testKey}, "cannot be written"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": testKey}, "not a key"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "UNSET"}, "UNSET"},
+		{providers.Options{"billing_mode": "api_key", "api_key_env": "TOKEN"}, "subscription token"},
+		{providers.Options{"billing_mode": "api_key", "api_key_file": empty}, "empty"},
+		{providers.Options{"billing_mode": "api", "api_key_env": "KEY"}, "must be subscription"},
+		{providers.Options{"billing_mode": "none"}, "local ones"},
+		{providers.Options{"billing_mode": true, "api_key_env": "KEY"}, "must be subscription"},
+		{providers.Options{"billing_mode": nil}, "must be subscription"},
+		{providers.Options{"session_volume": "v"}, "billing_mode: api_key"},
 	} {
 		_, err := build(tc.opts)
 		if !core.IsKind(err, core.KindInvalid) || !strings.Contains(err.Error(), tc.want) {
@@ -222,10 +222,10 @@ func TestAmbiguousBillingIsRefused(t *testing.T) {
 			t.Errorf("the message shows the key: %v", err)
 		}
 	}
-	for _, o := range []providers.Options{{"billing": "api", "api_key_env": "KEY"},
-		{"billing": "api", "api_key_file": keyFile}} {
+	for _, o := range []providers.Options{{"billing_mode": "api_key", "api_key_env": "KEY"},
+		{"billing_mode": "api_key", "api_key_file": keyFile}} {
 		a, err := build(o)
-		if err != nil || a.Info().Billing != core.BillingAPI {
+		if err != nil || a.Info().Billing != core.BillingAPIKey {
 			t.Fatalf("%v: %v", o, err)
 		}
 		vols := a.(core.CredentialHolder).CredentialVolumes()
@@ -233,7 +233,7 @@ func TestAmbiguousBillingIsRefused(t *testing.T) {
 			t.Errorf("volumes = %v, want no login volume", vols)
 		}
 	}
-	for _, o := range []providers.Options{{}, {"billing": "subscription"}} {
+	for _, o := range []providers.Options{{}, {"billing_mode": "subscription"}} {
 		a, err := build(o)
 		if err != nil || a.Info().Billing != core.BillingSubscription ||
 			a.(core.CredentialHolder).CredentialVolumes()[0] != "goblins-claude-config" {
@@ -276,7 +276,7 @@ func TestKeyIsASecretReferenceOnKubernetes(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &snapshot{ExecutionRuntime: k8s, srv: srv}
-	a := claude.New("api", claude.Options{Image: "img", Billing: core.BillingAPI,
+	a := claude.New("api", claude.Options{Image: "img", Billing: core.BillingAPIKey,
 		APIKey: core.NewSecret(testKey)})
 	res, err := a.Run(ctx, request(rt, "", "w"), func(core.AgentEvent) {})
 	if err != nil || res.Output != "done" {

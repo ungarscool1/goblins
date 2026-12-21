@@ -3,7 +3,7 @@ package core
 import "testing"
 
 func TestOnlyDeclaredBillingIsAccepted(t *testing.T) {
-	for _, b := range []Billing{BillingSubscription, BillingAPI, BillingNone} {
+	for _, b := range []Billing{BillingSubscription, BillingAPIKey, BillingNone} {
 		if err := CheckBilling(ProviderInfo{Name: "a", Billing: b}); err != nil {
 			t.Errorf("%s: %v", b, err)
 		}
@@ -16,7 +16,7 @@ func TestOnlyDeclaredBillingIsAccepted(t *testing.T) {
 }
 
 func TestTakeoverNeverCrossesFromASubscriptionToAKey(t *testing.T) {
-	sub, api, free := BillingSubscription, BillingAPI, BillingNone
+	sub, api, free := BillingSubscription, BillingAPIKey, BillingNone
 	for _, tc := range []struct {
 		list []Billing
 		ok   bool

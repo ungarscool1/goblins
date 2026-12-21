@@ -29,8 +29,8 @@ agents:
   free: {type: fake}
   sub: {type: claude-cli, options: {image: i, config_volume: login}}
   codex: {type: codex-cli, options: {image: i}}
-  key: {type: claude-cli, options: {image: i, billing: api, api_key_env: BILLING_TEST_KEY}}
-  key-on-login: {type: claude-cli, options: {image: i, billing: api, api_key_env: BILLING_TEST_KEY, session_volume: login}}
+  key: {type: claude-cli, options: {image: i, billing_mode: api_key, api_key_env: BILLING_TEST_KEY}}
+  key-on-login: {type: claude-cli, options: {image: i, billing_mode: api_key, api_key_env: BILLING_TEST_KEY, session_volume: login}}
 projects:
   - id: demo
     tracker: m
@@ -104,15 +104,15 @@ func TestBillingIsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	console := strings.Join(consoleAgents(cfg, sys.Agents)("demo"), "\n")
-	if console != "planner: sub, billing subscription\nimplementer: key, billing api" {
+	if console != "planner: sub, billing subscription\nimplementer: key, billing api_key" {
 		t.Errorf("console = %q", console)
 	}
 	var logs strings.Builder
 	logBilling(slog.New(slog.NewTextHandler(&logs, nil)), sys.Agents)
 	doctor := authLine(sys.Agents["key"].Info(), core.AuthStatus{State: core.AuthOK})
 	for _, s := range []string{logs.String(), doctor} {
-		if !strings.Contains(s, "key") || !strings.Contains(s, "billing") ||
-			!strings.Contains(s, "api") || strings.Contains(s, "sk-ant") {
+		if !strings.Contains(s, "key") || !strings.Contains(s, "billing_mode") ||
+			!strings.Contains(s, "api_key") || strings.Contains(s, "sk-ant") {
 			t.Errorf("output = %q", s)
 		}
 	}

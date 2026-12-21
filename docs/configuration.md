@@ -55,12 +55,12 @@ approved design instead.
 
 ## Who pays for an agent
 
-`billing` in an agent's `options` says who pays for its runs:
+`billing_mode` in an agent's `options` says who pays for its runs:
 
 | Value | Meaning |
 | --- | --- |
 | `subscription` | A plan someone logged in with. The default for `claude-cli`, and the only mode of `codex-cli`, which has no such option |
-| `api` | An API key, billed per token. `claude-cli` only, with `api_key_env` or `api_key_file` ([claude.md](claude.md#using-an-api-key)) |
+| `api_key` | An API key, billed per token. `claude-cli` only, with `api_key_env` or `api_key_file` ([claude.md](claude.md#using-an-api-key)) |
 
 No error ever moves work from one to the other. That is why `stages.reviewers`, where each agent takes
 over when those before it are unavailable, cannot mix them: such a configuration is refused at startup.
@@ -96,8 +96,9 @@ implementer's agent and runtime. Without it, the implementer's settings apply.
 
 Concurrency stays per account, with `max_concurrent` on an agent. Among jobs of equal priority, the
 project running the fewest goes first. A project that does not name an agent never runs it. What each
-run reports using is kept in its transcript. With `billing: api`, that includes failed runs, and the CLI's
-estimate of the cost. None of these settings is a spending cap: set one in the provider's console.
+run reports using is kept in its transcript. With `billing_mode: api_key`, that includes failed
+runs, and the CLI's estimate of the cost. None of these settings is a spending cap: set one in the
+provider's console.
 
 ## Comment layout
 

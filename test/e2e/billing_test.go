@@ -27,7 +27,7 @@ func (e *env) useAgents(claude, others, stages string) {
 	e.boot()
 }
 
-const keyAgent = "{type: claude-cli, max_concurrent: 1, options: {image: agent, billing: api, api_key_env: E2E_API_KEY, session_volume: claude-config}}"
+const keyAgent = "{type: claude-cli, max_concurrent: 1, options: {image: agent, billing_mode: api_key, api_key_env: E2E_API_KEY, session_volume: claude-config}}"
 
 // everyFile is all a process left on disk under a directory, the database included.
 func everyFile(t *testing.T, dir string) string {
@@ -112,7 +112,7 @@ func TestAPIKeyAgentTakesATicketToADraftPullRequest(t *testing.T) {
 // run, is not asked.
 func TestNoErrorMovesWorkBetweenASubscriptionAndAKey(t *testing.T) {
 	const otherSub = "\n  other: {type: claude-cli, options: {image: agent, config_volume: other}}"
-	const otherKey = "\n  other: {type: claude-cli, options: {image: agent, billing: api, api_key_env: E2E_API_KEY, session_volume: other}}"
+	const otherKey = "\n  other: {type: claude-cli, options: {image: agent, billing_mode: api_key, api_key_env: E2E_API_KEY, session_volume: other}}"
 	const describer = "      describer: {agent: other, runtime: local}\n"
 	for _, tc := range []struct {
 		name, scenario, agent, other, reason, comment string

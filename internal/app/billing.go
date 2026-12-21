@@ -64,7 +64,7 @@ func credentialVolumes(a core.AgentProvider) []string {
 func apiBilledKeys(agents map[string]core.AgentProvider) map[string]bool {
 	out := map[string]bool{}
 	for name, a := range agents {
-		if a.Info().Billing == core.BillingAPI {
+		if a.Info().Billing == core.BillingAPIKey {
 			out[limitKey(name)] = true
 		}
 	}
@@ -73,11 +73,11 @@ func apiBilledKeys(agents map[string]core.AgentProvider) map[string]bool {
 
 func logBilling(log *slog.Logger, agents map[string]core.AgentProvider) {
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		log.Info("agent configured", "agent", name, "billing", agents[name].Info().Billing)
+		log.Info("agent configured", "agent", name, "billing_mode", agents[name].Info().Billing)
 	}
 }
 
 // authLine is what doctor says about one agent.
 func authLine(info core.ProviderInfo, st core.AuthStatus) string {
-	return fmt.Sprintf("%s: %s %s (billing: %s)", info.Name, st.State, st.Detail, info.Billing)
+	return fmt.Sprintf("%s: %s %s (billing_mode: %s)", info.Name, st.State, st.Detail, info.Billing)
 }

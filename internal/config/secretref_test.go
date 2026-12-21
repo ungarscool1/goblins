@@ -11,7 +11,7 @@ func TestRenderHidesAKeyPastedAsItsReference(t *testing.T) {
 	c.Agents = ProviderSet{
 		"wrong": {Type: "t", Options: map[string]any{"api_key_env": pasted}},
 		"right": {Type: "t", Options: map[string]any{"api_key_env": "MY_KEY",
-			"api_key_file": "/run/secrets/a-key.txt", "billing": "api"}}}
+			"api_key_file": "/run/secrets/a-key.txt", "billing_mode": "api_key"}}}
 	out, err := c.Render()
 	if err != nil {
 		t.Fatal(err)
@@ -19,7 +19,7 @@ func TestRenderHidesAKeyPastedAsItsReference(t *testing.T) {
 	if strings.Contains(string(out), pasted) {
 		t.Fatalf("rendered:\n%s", out)
 	}
-	for _, want := range []string{"MY_KEY", "/run/secrets/a-key.txt", "billing: api"} {
+	for _, want := range []string{"MY_KEY", "/run/secrets/a-key.txt", "billing_mode: api_key"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("rendered configuration lacks %s:\n%s", want, out)
 		}

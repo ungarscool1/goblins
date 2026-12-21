@@ -11,26 +11,27 @@ must stay for everyone who does not ask for this.
 
 ### Billing is a class every agent has
 
-`billing` on an agent says who pays: `subscription`, the default for `claude-cli`, or `api`. Agents
-report it to the core as `core.Billing`, which also has `none` for models that bill nobody. #80 should use
-the same option and values. An agent that does not report one is refused at startup.
+`billing_mode` on an agent says who pays: `subscription`, the default for `claude-cli`, or `api_key`.
+ADR 0010 proposes the same option and values, with `none` for a model that bills nobody, which
+`claude-cli` refuses. Agents report theirs to the core as `core.Billing`, and one that does not is
+refused at startup.
 
 ### Both the mode and the key are required
 
-`billing: api` needs exactly one of `api_key_env` and `api_key_file`. A key without the mode, the
-mode without a key, two key references, a key next to `oauth_token_*` or `config_volume`, an unknown
-mode and an inline key are all refused. So no single edit, and no variable left in an
+`billing_mode: api_key` needs exactly one of `api_key_env` and `api_key_file`. A key without the mode,
+the mode without a key, two key references, a key next to `oauth_token_*` or `config_volume`, an
+unknown mode and an inline key are all refused. So no single edit, and no variable left in an
 environment, starts billing.
 
 ### No fallback, in either direction
 
 - An agent has one mode for its lifetime. No error changes it.
-- The run's guard follows the mode. With `api`, the CLI must report `ANTHROPIC_API_KEY` as its key
+- The run's guard follows the mode. With `api_key`, the CLI must report `ANTHROPIC_API_KEY` as its key
   source, or the result is discarded. With `subscription`, the guard is what it was.
-- **A `stages.reviewers` list mixing `subscription` and `api` agents is refused at startup.** The
+- **A `stages.reviewers` list mixing `subscription` and `api_key` agents is refused at startup.** The
   next reviewer takes over when one has no quota, which would be a paid fallback nobody chose.
   Naming different agents for different stages stays allowed, as nothing moves between them.
-- An `api` agent mounts `session_volume`, for sessions only. Sharing it with a subscription agent's
+- An `api_key` agent mounts `session_volume`, for sessions only. Sharing it with a subscription agent's
   login volume is refused.
 
 ### The key goes in the agent's container
@@ -58,12 +59,12 @@ with a spend limit, and recommends the egress proxy.
 
 A gateway would be better here too, but it needs a custom base URL, which #83 excludes, and
 Anthropic's Messages API, which ADR 0010's first version does not support. If that gateway comes to
-support it, `api` agents should move behind it, with the same `billing` option.
+support it, `api_key` agents should move behind it, with the same `billing_mode` option.
 
 ### Goblins does not promise a spending cap
 
 `policy.max_task_tokens` stops a task from starting more work, not a run in progress. Failed runs
-count too with `api`, since they are billed. The CLI's cost figure comes from its own price list, so
+count too with `api_key`, since they are billed. The CLI's cost figure comes from its own price list, so
 it is only ever shown as an estimate. Only a limit set in the Console is a hard one.
 
 ## Consequences
