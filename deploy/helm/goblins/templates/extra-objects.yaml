@@ -1,0 +1,11 @@
+{{- range $i, $raw := .Values.extraObjects }}
+{{- $object := tpl (ternary $raw (toYaml $raw) (kindIs "string" $raw)) $ | fromYaml }}
+{{- if not $object.kind }}
+{{- fail (printf "extraObjects[%d] is not an object with a kind %s" $i (toString (default "" $object.Error))) }}
+{{- end }}
+{{- if and (eq $object.kind "Secret") (or $object.data $object.stringData) }}
+{{- fail (printf "extraObjects[%d] is a Secret with values, which the Helm release would keep: create it apart, or let an operator do it" $i) }}
+{{- end }}
+---
+{{ toYaml $object }}
+{{- end }}

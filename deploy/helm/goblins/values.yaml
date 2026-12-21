@@ -9,7 +9,7 @@ image:
 
 # goblins.yaml, rendered with tpl, so it can use the helpers below, such as
 # {{ include "goblins.workloadNamespace" . }}. Secrets never go here: refer to them with
-# *_env or *_file, and provide them through existingSecret or secretFiles.
+# *_env or *_file, and provide them through secrets, below.
 config: |
   version: 1
   installation: {name: personal, data_dir: /var/lib/goblins}
@@ -29,12 +29,38 @@ config: |
         {{- end }}
   projects: []
 
-# A Secret whose keys become environment variables of the control plane, such as
-# GOBLINS_WEBHOOK_SECRET or CLAUDE_CODE_OAUTH_TOKEN.
-existingSecret: ""
-# Secrets mounted as files under /run/secrets/<name>, such as a GitHub App key:
+# Where the control plane's secrets come from: Secrets of the release namespace, made by hand
+# or by any operator. The chart only names them. See "Secrets" in docs/kubernetes.md.
+secrets:
+  # Secrets whose keys all become environment variables. On a duplicate, the last one wins.
+  env: []
+  # Single keys, as variables of another name:
+  #   GOBLINS_WEBHOOK_SECRET: {name: github-app, key: webhook-secret}
+  envKeys: {}
+  # Secrets mounted under /run/secrets/<name>. items picks keys and names their files:
+  #   github-app: {name: github-app, items: {private-key: key.pem}}
+  files: {}
+
+# Shorter forms of secrets.env, for one Secret, and of secrets.files, without items:
 #   secretFiles: {github-app: my-github-app-secret}
+existingSecret: ""
 secretFiles: {}
+
+# For the control plane only. Workloads never get any of these.
+serviceAccount:
+  annotations: {}          # such as a cloud identity
+podAnnotations: {}         # such as the Vault Agent injector's
+deploymentAnnotations: {}  # such as a controller's that restarts on a changed Secret
+extraVolumes: []           # such as the Secrets Store CSI driver's
+extraVolumeMounts: []
+
+# Objects released with the chart, such as an ExternalSecret or a VaultStaticSecret. They are
+# rendered with tpl, so a template meant for an operator is written {{ "{{ .password }}" }}.
+extraObjects: []
+
+# Registry credentials of the control plane and the bundled PostgreSQL. Workloads use
+# workloads.imagePullSecrets, as a pull secret has to be in the pod's namespace.
+imagePullSecrets: []       # [{name: registry}]
 
 storage:
   driver: sqlite     # sqlite, on a volume of its own, or postgres
@@ -51,11 +77,19 @@ postgresql:
   image: postgres:17.6-alpine
   size: 8Gi
   storageClass: ""
+  auth:
+    # A Secret of yours holding the password. Without it the chart generates one, which needs
+    # Helm to reach the cluster: Argo CD and "helm template" have to use a Secret.
+    existingSecret: ""
+    passwordKey: password
 
 workloads:
   namespace: ""          # defaults to <release namespace>-workloads
   createNamespace: true
   serviceAccount: goblins-workload
+  # Pull secrets in the workloads namespace, for the images of agents, checks and the egress
+  # proxy. They are set on the service account, so only the kubelet uses them.
+  imagePullSecrets: []
   # Only turn this off on a cluster whose network plugin does not enforce NetworkPolicy.
   # Goblins then refuses workloads that need no network, such as checks.
   networkPolicies: true

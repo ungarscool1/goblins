@@ -18,8 +18,8 @@ import (
 
 // serveConsole starts the operator console when one is configured, on a port of its own: the
 // port that takes webhooks serves no console, and the console serves nothing else.
-func serveConsole(ctx context.Context, cfg config.Config, store core.StateStore,
-	log *slog.Logger, wg *sync.WaitGroup) error {
+func serveConsole(ctx context.Context, cfg config.Config, sys *System,
+	store core.StateStore, log *slog.Logger, wg *sync.WaitGroup) error {
 	con := cfg.Console
 	if con.Listen == "" {
 		return nil
@@ -30,7 +30,8 @@ func serveConsole(ctx context.Context, cfg config.Config, store core.StateStore,
 	}
 	h := console.Handler(console.Options{Store: store, Operators: ops, ReadOnly: con.ReadOnly,
 		SessionTTL: con.SessionTTL, Log: log,
-		Policies: consolePolicies(cfg), Agents: consoleAgents(cfg), SCM: consoleSCM(cfg)})
+		Policies: consolePolicies(cfg), Agents: consoleAgents(cfg, sys.Agents),
+		SCM: consoleSCM(cfg)})
 	ln, err := net.Listen("tcp", con.Listen)
 	if err != nil {
 		return core.Wrap(core.KindInvalid, "app.console_listen",
@@ -94,9 +95,12 @@ func consolePolicies(cfg config.Config) workflow.Policies {
 	return func(p string) (workflow.Policy, bool) { v, ok := policies[p]; return v, ok }
 }
 
-// consoleAgents says who works on each project, from its configuration.
-func consoleAgents(cfg config.Config) func(string) []string {
+// consoleAgents says who works on each project, from its configuration, and who pays for them.
+func consoleAgents(cfg config.Config, built map[string]core.AgentProvider) func(string) []string {
 	agents := map[string][]string{}
+	stageLine := func(role string, s config.Stage) string {
+		return stageLine(role, s, built[s.Agent].Info().Billing)
+	}
 	for _, pc := range cfg.Projects {
 		s := pc.Stages
 		lines := []string{stageLine("planner", s.Planner), stageLine("implementer", s.Implementer)}
@@ -122,8 +126,8 @@ func consoleSCM(cfg config.Config) func(string) string {
 	return func(p string) string { return scm[p] }
 }
 
-func stageLine(role string, s config.Stage) string {
-	line := role + ": " + s.Agent
+func stageLine(role string, s config.Stage, billing core.Billing) string {
+	line := role + ": " + s.Agent + ", billing " + string(billing)
 	if s.Model != "" {
 		line += ", model " + s.Model
 	}

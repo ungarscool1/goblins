@@ -51,19 +51,24 @@ tracker passing the suite with read-only capabilities.
 `core.RepositoryReader` (`scm.files`: a tree and file contents at a commit, for memory). A provider without a
 capability gets a visible blocked state, not a guess. Threads are identified by their first remark.
 
+## Reviewers and advisers
+
+A `ReviewProvider` advertising `review.workspace` gets a read-only checkout of the commit, the base
+branch's tip and the diff. One that also advertises `review.advisory` adds findings to a review without
+counting as one, which suits static analysis: see [pr-lens.md](pr-lens.md).
+
 ## Versioning
 
 `core.ContractVersion` is bumped on breaking changes to the contracts. Adapters
 report the version they target and the registry refuses a mismatch at startup.
 Adding a capability constant is not a breaking change.
 
-## Future: out-of-process adapters
+## Out-of-process providers
 
-Adapters are compiled in for now. Arbitrary executable plugins are deliberately
-not supported: a plugin would run with control-plane privileges and credentials.
-When demand exists (#24), the plan is a versioned gRPC protocol mirroring these
-contracts one-to-one, with a Go shim that registers a remote adapter as a normal
-factory, so that `Info()` negotiation and the contract suites apply unchanged.
+Notifications, trackers and event sources can also be programs of their own, with `type: external`,
+over a versioned protocol. An operator names each by its path, and nothing else can add one. The
+same contract suites apply. See [external-providers.md](external-providers.md) and
+[ADR 0012](adr/0012-out-of-process-providers.md).
 
 ## Example installations
 

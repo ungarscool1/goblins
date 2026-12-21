@@ -28,6 +28,8 @@ type Agent struct {
 	Name string
 	Caps []core.Capability
 	Auth core.AuthStatus
+	// Billing is none by default: a fake costs nothing.
+	Billing core.Billing
 	// Fallback answers runs once the script is exhausted.
 	Fallback func(core.AgentRequest) string
 
@@ -43,11 +45,15 @@ func NewAgent(name string, steps ...AgentStep) *Agent {
 	return &Agent{
 		Name: name, Steps: steps, Auth: core.AuthStatus{State: core.AuthOK},
 		Caps:  []core.Capability{core.CapAgentResume, core.CapAgentStreaming, core.CapAgentEffort},
-		known: map[string]bool{},
+		known: map[string]bool{}, Billing: core.BillingNone,
 	}
 }
 
-func (a *Agent) Info() core.ProviderInfo { return info(core.ProviderAgent, a.Name, a.Caps) }
+func (a *Agent) Info() core.ProviderInfo {
+	i := info(core.ProviderAgent, a.Name, a.Caps)
+	i.Billing = a.Billing
+	return i
+}
 
 // Script appends runs.
 func (a *Agent) Script(steps ...AgentStep) {

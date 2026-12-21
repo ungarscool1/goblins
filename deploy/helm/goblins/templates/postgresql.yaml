@@ -1,6 +1,15 @@
 {{- if .Values.postgresql.enabled }}
 {{- $name := printf "%s-postgresql" (include "goblins.name" .) }}
+{{- $auth := .Values.postgresql.auth }}
+{{- if not $auth.existingSecret }}
+{{- /* With a cluster, listing gives a list even when it is empty; without one, it gives nothing. */}}
+{{- if not (lookup "v1" "Secret" .Release.Namespace "") }}
+{{- fail "postgresql.auth.existingSecret is required here: without access to the cluster, as in \"helm template\" or Argo CD, the chart cannot tell whether the database already has a password, and would change it at every render" }}
+{{- end }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+{{- if and (not $existing) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) }}
+{{- fail (printf "the database exists but its Secret %s does not: set postgresql.auth.existingSecret to a Secret holding its password, as a new one would not open it" $name) }}
+{{- end }}
 {{- $password := randAlphaNum 32 }}
 {{- if $existing }}{{ $password = index $existing.data "password" | b64dec }}{{ end }}
 apiVersion: v1
@@ -16,6 +25,7 @@ stringData:
   password: {{ $password | quote }}
   dsn: {{ printf "postgres://goblins:%s@%s:5432/goblins?sslmode=disable" $password $name | quote }}
 ---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -41,6 +51,9 @@ spec:
     metadata:
       labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: postgresql}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
@@ -55,7 +68,7 @@ spec:
             - {name: POSTGRES_DB, value: goblins}
             - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
             - name: POSTGRES_PASSWORD
-              valueFrom: {secretKeyRef: {name: {{ $name }}, key: password}}
+              valueFrom: {secretKeyRef: {name: {{ default $name $auth.existingSecret }}, key: {{ ternary $auth.passwordKey "password" (not (empty $auth.existingSecret)) }}}}
           ports: [{containerPort: 5432}]
           securityContext:
             allowPrivilegeEscalation: false

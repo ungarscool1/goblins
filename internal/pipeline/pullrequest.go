@@ -79,7 +79,7 @@ func (p *Pipeline) describeChange(ctx context.Context, jc scheduler.JobContext, 
 	if stage.Agent == nil {
 		return nil
 	}
-	diff, err := p.pinnedDiff(ctx, jc, pr, workspace.ReviewTarget{BaseBranch: pr.BaseBranch,
+	_, diff, err := p.pinnedDiff(ctx, jc, pr, workspace.ReviewTarget{BaseBranch: pr.BaseBranch,
 		HeadBranch: branch, SHA: sha})
 	if err != nil {
 		jc.Log("system", "cannot read the diff to describe it: "+err.Error())
@@ -94,6 +94,7 @@ func (p *Pipeline) describeChange(ctx context.Context, jc scheduler.JobContext, 
 		Workspace: p.pinnedMount(jc.Task), WorkDir: workspace.RepoDir, Labels: p.labels(jc),
 	}, func(core.AgentEvent) {})
 	used(jc, res.Usage)
+	logCost(jc, res)
 	if err != nil {
 		jc.Log("system", "cannot describe the change: "+err.Error())
 		return nil

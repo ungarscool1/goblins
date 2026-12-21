@@ -1,7 +1,7 @@
-// Package claude runs the Claude Code CLI under a subscription login. It never
-// reads, accepts or falls back to a model API key.
+// Package claude runs the Claude Code CLI under a subscription login or, for an agent that
+// opts in, an API key (docs/adr/0011). It never falls back from one to the other.
 //
-// Security model (docs/adr/0004): the CLI holds subscription credentials, so it is
+// Security model (docs/adr/0004): the CLI holds credentials, so it is
 // started in restricted mode, with no command-running tools and with file tools
 // confined to the workspace. The adapter refuses to run a CLI that cannot do this.
 package claude
@@ -34,7 +34,7 @@ const (
 var requiredFlags = []string{"--restricted", "--strict-mcp-config", "--tools", "--allowedTools", "--permission-mode", "--output-format", "--resume"}
 
 // billingEnv lists variables that could make the CLI bill an API account, or route
-// around the subscription. They are unset in every invocation, whatever the image
+// around the subscription. They are unset in every subscription run, whatever the image
 // or an operator's Dockerfile sets.
 var billingEnv = []string{
 	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_API_KEY",
@@ -43,10 +43,14 @@ var billingEnv = []string{
 
 // Options configures the adapter.
 type Options struct {
-	Image            string
-	Executable       string
-	ConfigVolume     string
-	OAuthToken       core.Secret // optional, from `claude setup-token`
+	Image        string
+	Executable   string
+	ConfigVolume string
+	OAuthToken   core.Secret // optional, from `claude setup-token`
+	// Billing is subscription unless set. With api, runs authenticate with APIKey only, and
+	// ConfigVolume holds sessions but no login.
+	Billing          core.Billing
+	APIKey           core.Secret
 	ResourceDefaults core.Resources
 	// MCPServers are tools installed in the image and allow-listed by the operator. A stage
 	// gets only those it names; repository MCP configuration is ignored either way.
@@ -67,8 +71,11 @@ func New(name string, o Options) *Agent {
 	if o.Executable == "" {
 		o.Executable = "claude"
 	}
+	if o.Billing == "" {
+		o.Billing = core.BillingSubscription
+	}
 	if o.ConfigVolume == "" {
-		o.ConfigVolume = "goblins-claude-config"
+		o.ConfigVolume = o.defaultVolume()
 	}
 	return &Agent{name: name, opts: o, verified: map[string]bool{}}
 }
@@ -76,10 +83,7 @@ func New(name string, o Options) *Agent {
 // Register adds the adapter to a registry.
 func Register(r *providers.Registry) {
 	r.Register(providers.KindAgent, typeName, func(name string, deps providers.Deps, opts providers.Options) (any, error) {
-		if opts.String("api_key") != "" || opts.String("api_key_env") != "" || opts.String("api_key_file") != "" {
-			return nil, core.Errorf(core.KindInvalid, "claude.config", "model API keys are not supported; use a subscription login")
-		}
-		tok, err := opts.Secret(deps, "oauth_token")
+		o, err := credentials(deps, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -90,18 +94,17 @@ func Register(r *providers.Registry) {
 		if err != nil {
 			return nil, err
 		}
-		return New(name, Options{
-			Image: opts.String("image"), Executable: opts.String("executable"), ConfigVolume: opts.String("config_volume"), OAuthToken: tok,
-			MCPServers:       mcp,
-			ResourceDefaults: core.Resources{MemoryBytes: int64(opts.Int("memory_mb", 4096)) << 20, CPUs: float64(opts.Int("cpus", 2)), PIDs: int64(opts.Int("pids", 512))},
-		}), nil
+		o.Image, o.Executable, o.MCPServers = opts.String("image"), opts.String("executable"), mcp
+		o.ResourceDefaults = core.Resources{MemoryBytes: int64(opts.Int("memory_mb", 4096)) << 20,
+			CPUs: float64(opts.Int("cpus", 2)), PIDs: int64(opts.Int("pids", 512))}
+		return New(name, o), nil
 	})
 }
 
 // Info implements core.Provider.
 func (a *Agent) Info() core.ProviderInfo {
 	return core.ProviderInfo{Kind: core.ProviderAgent, Type: typeName, Name: a.name, ContractVersion: core.ContractVersion,
-		Capabilities: a.caps()}
+		Capabilities: a.caps(), Billing: a.opts.Billing}
 }
 
 // Models implements core.AgentProvider. The CLI has no way to list models, and
@@ -109,11 +112,11 @@ func (a *Agent) Info() core.ProviderInfo {
 func (a *Agent) Models(context.Context) ([]core.Model, error) { return []core.Model{}, nil }
 
 func (a *Agent) shellScript(args []string) string {
-	return agentcli.Script(billingEnv, append([]string{a.opts.Executable}, args...))
+	return agentcli.Script(a.opts.clearedEnv(), append([]string{a.opts.Executable}, args...))
 }
 
 func (a *Agent) baseSpec(name string, cmd []string) core.WorkloadSpec {
-	spec := core.WorkloadSpec{
+	return core.WorkloadSpec{
 		Name: name, Image: a.opts.Image, Command: cmd, Network: core.NetworkEgress,
 		Mounts: []core.Mount{{Volume: a.opts.ConfigVolume, Target: configMount,
 			Credentials: true}},
@@ -124,11 +127,8 @@ func (a *Agent) baseSpec(name string, cmd []string) core.WorkloadSpec {
 			"CLAUDE_CONFIG_DIR": configMount, "HOME": "/tmp", "DISABLE_AUTOUPDATER": "1",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 		},
+		Secrets: a.opts.secrets(),
 	}
-	if !a.opts.OAuthToken.Empty() {
-		spec.Secrets = map[string]core.Secret{"CLAUDE_CODE_OAUTH_TOKEN": a.opts.OAuthToken}
-	}
-	return spec
 }
 
 // CredentialVolumes implements core.CredentialHolder.
@@ -198,7 +198,11 @@ func (a *Agent) Run(ctx context.Context, req core.AgentRequest, sink func(core.A
 		return core.AgentResult{}, err
 	}
 
-	parser := newStreamParser(sink)
+	parser := newStreamParser(func(e core.AgentEvent) {
+		e.Text = a.opts.scrub(e.Text)
+		sink(e)
+	})
+	parser.guard.billsKey = a.opts.billsKey()
 	stderr := &rt.Tail{Max: maxStderr}
 	lines := &agentcli.LineWriter{Fn: parser.line}
 	logErr := req.Runtime.Logs(ctx, name, true, lines, stderr)
@@ -213,7 +217,9 @@ func (a *Agent) Run(ctx context.Context, req core.AgentRequest, sink func(core.A
 	if err != nil {
 		return core.AgentResult{SessionID: parser.session}, err
 	}
-	return parser.finish(st, stderr.String())
+	res, err := parser.finish(st, stderr.String())
+	res.Output = a.opts.scrub(res.Output)
+	return res, err
 }
 
 // preflight verifies once per image that the installed CLI supports every flag the
@@ -266,7 +272,7 @@ func (a *Agent) runShort(ctx context.Context, runtime core.ExecutionRuntime, nam
 }
 
 // AuthStatus implements core.AgentProvider. It runs no model call, so it can back
-// health checks without spending anything. A login that is not a subscription is
+// health checks without spending anything. For a subscription agent, any other login is
 // reported as unusable, because using it would bill an API account.
 func (a *Agent) AuthStatus(ctx context.Context, runtime core.ExecutionRuntime) (core.AuthStatus,
 	error) {
@@ -275,22 +281,25 @@ func (a *Agent) AuthStatus(ctx context.Context, runtime core.ExecutionRuntime) (
 	if err != nil {
 		return core.AuthStatus{State: core.AuthUnknown, Detail: core.UserMessage(err)}, err
 	}
-	var res struct {
-		LoggedIn    bool   `json:"loggedIn"`
-		AuthMethod  string `json:"authMethod"`
-		APIProvider string `json:"apiProvider"`
+	hint := loginHint
+	if a.opts.billsKey() {
+		hint = keyHint
 	}
+	var res authReport
 	if jerr := json.Unmarshal(firstJSONObject(out), &res); jerr != nil {
 		if st.ExitCode != 0 {
-			return core.AuthStatus{State: core.AuthLoginRequired, Detail: loginHint}, nil
+			return core.AuthStatus{State: core.AuthLoginRequired, Detail: hint}, nil
 		}
 		return core.AuthStatus{State: core.AuthUnknown, Detail: "unreadable auth status"}, nil
+	}
+	if a.opts.billsKey() {
+		return res.keyStatus(), nil
 	}
 	switch {
 	case !res.LoggedIn:
 		return core.AuthStatus{State: core.AuthLoginRequired, Detail: loginHint}, nil
 	case !subscriptionMethod(res.AuthMethod) || (res.APIProvider != "" && res.APIProvider != "firstParty"):
-		return core.AuthStatus{State: core.AuthLoginRequired, Detail: fmt.Sprintf("the CLI is logged in with %q, which is not a subscription. Goblins never uses API billing. %s", res.AuthMethod, loginHint)}, nil
+		return core.AuthStatus{State: core.AuthLoginRequired, Detail: fmt.Sprintf("the CLI is logged in with %q, which is not a subscription. This agent never uses API billing. %s", res.AuthMethod, loginHint)}, nil
 	}
 	return core.AuthStatus{State: core.AuthOK, Detail: res.AuthMethod}, nil
 }
@@ -312,13 +321,13 @@ func firstJSONObject(s string) []byte {
 
 // streamParser turns stream-json lines into events and a final result.
 type streamParser struct {
-	sink       func(core.AgentEvent)
-	session    string
-	announced  bool
-	result     *resultLine
-	apiBilling string
-	assistErr  string
-	resetsAt   int64
+	sink      func(core.AgentEvent)
+	session   string
+	announced bool
+	result    *resultLine
+	guard     guard
+	assistErr string
+	resetsAt  int64
 }
 
 func newStreamParser(sink func(core.AgentEvent)) *streamParser { return &streamParser{sink: sink} }
@@ -330,7 +339,9 @@ type resultLine struct {
 	SessionID      string `json:"session_id"`
 	APIErrorStatus int    `json:"api_error_status"`
 	NumTurns       int    `json:"num_turns"`
-	Usage          struct {
+	// TotalCostUSD is the CLI's own estimate.
+	TotalCostUSD float64 `json:"total_cost_usd"`
+	Usage        struct {
 		InputTokens   int64 `json:"input_tokens"`
 		CacheCreation int64 `json:"cache_creation_input_tokens"`
 		CacheRead     int64 `json:"cache_read_input_tokens"`
@@ -379,8 +390,8 @@ func (p *streamParser) line(raw []byte) {
 			p.resetsAt = l.RateLimit.ResetsAt
 		}
 	case "system":
-		if l.Subtype == "init" && apiBilled(l.APIKeySource) {
-			p.apiBilling = l.APIKeySource
+		if l.Subtype == "init" {
+			p.guard.saw(l.APIKeySource)
 		}
 	case "assistant":
 		if l.Error != "" {
@@ -413,14 +424,17 @@ func apiBilled(src string) bool {
 
 func (p *streamParser) finish(st core.WorkloadStatus, stderr string) (core.AgentResult, error) {
 	res := core.AgentResult{SessionID: p.session}
-	if p.apiBilling != "" {
-		return res, core.Errorf(core.KindAuthRequired, "claude.run", "the CLI authenticated with %q instead of a subscription login, so the result was discarded. Remove that credential from the installation", p.apiBilling)
+	succeeded := p.result != nil && !p.result.IsError && st.ExitCode == 0
+	if p.result != nil && p.guard.billsKey {
+		// Whatever the run came to, it was paid for.
+		res.Usage, res.EstimatedCostUSD = p.result.used(), p.result.TotalCostUSD
 	}
-	if p.result != nil && !p.result.IsError && st.ExitCode == 0 {
+	if err := p.guard.check(succeeded); err != nil {
+		return res, err
+	}
+	if succeeded {
 		res.Output = p.result.Result
-		u := p.result.Usage
-		res.Usage = core.AgentUsage{InputTokens: u.InputTokens + u.CacheCreation + u.CacheRead,
-			OutputTokens: u.OutputTokens, Turns: p.result.NumTurns}
+		res.Usage = p.result.used()
 		p.sink(core.AgentEvent{Kind: core.AgentEventResult, SessionID: p.session, Text: res.Output})
 		return res, nil
 	}
@@ -433,7 +447,13 @@ func (p *streamParser) finish(st core.WorkloadStatus, stderr string) (core.Agent
 	if p.resetsAt > 0 {
 		text += fmt.Sprintf(" resetsAt:%d", p.resetsAt)
 	}
-	return res, classify(status, text, st)
+	return res, p.classify(status, text, st)
+}
+
+func (r *resultLine) used() core.AgentUsage {
+	u := r.Usage
+	return core.AgentUsage{InputTokens: u.InputTokens + u.CacheCreation + u.CacheRead,
+		OutputTokens: u.OutputTokens, Turns: r.NumTurns}
 }
 
 var (
@@ -445,13 +465,14 @@ var (
 
 // classify maps a failure onto workflow-relevant kinds. Messages are fixed strings
 // rather than CLI output, which could contain anything.
-func classify(status int, text string, st core.WorkloadStatus) error {
+func (p *streamParser) classify(status int, text string, st core.WorkloadStatus) error {
+	words := p.guard.words()
 	switch {
 	case status == 401 || status == 403 || authPattern.MatchString(text):
-		return core.Errorf(core.KindAuthRequired, "claude.run", "the subscription login is missing or expired. %s", loginHint)
-	case quotaPattern.MatchString(text):
-		return core.WithRetryAt(core.Errorf(core.KindQuotaExhausted, "claude.run",
-			"the subscription usage limit was reached"), agentcli.RetryAt(text, time.Now()))
+		return core.Errorf(core.KindAuthRequired, "claude.run", "%s", words.auth)
+	case quotaPattern.MatchString(text) || p.guard.outOfCredit(status, text):
+		return core.WithRetryAt(core.Errorf(core.KindQuotaExhausted, "claude.run", "%s",
+			words.quota), agentcli.RetryAt(text, time.Now()))
 	case status == 429 || ratePattern.MatchString(text):
 		return core.WithRetryAt(core.Errorf(core.KindRateLimited, "claude.run",
 			"the agent was rate limited"), agentcli.RetryAt(text, time.Now()))
