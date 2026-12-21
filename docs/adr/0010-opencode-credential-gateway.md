@@ -2,10 +2,10 @@
 
 **Status:** proposed (#80). Nothing here is implemented.
 
-**Context.** Goblins runs two agents, Claude Code and Codex, on subscription logins only. A third,
-OpenCode, is wanted for API-key providers, OpenAI-compatible endpoints and local models (#80).
-This changes what can be stolen: a billable key works from anywhere, for anyone, until it is
-revoked.
+**Context.** Goblins runs two agents, Claude Code and Codex, today on subscription logins only. A
+third, OpenCode, is wanted for API-key providers, OpenAI-compatible endpoints and local models
+(#80). This changes what can be stolen: a billable key works from anywhere, for anyone, until it
+is revoked.
 
 OpenCode does not claim to contain its agent. Its `SECURITY.md` says it "does **not** sandbox the
 agent" and that permissions are a UX feature. We ran OpenCode 2.6.6 against a hostile repository,
@@ -142,13 +142,29 @@ deliberate: a version is accepted only once the adversarial tests below pass aga
 
 ### 5. Billing is opted into, bounded and never a fallback
 
-- An agent of type `opencode` must say `billing: api` or, for a local model, `billing: none`.
-  There is no default. `api_key*` options are refused, with a pointer to the gateway's file.
-- Claude Code and Codex are unchanged and still refuse API keys.
-- **Reviewer lists need a new rule.** When a reviewer has no quota, the next in `stages.reviewers`
-  takes over. A billable agent listed after a subscription would become a paid fallback, so
-  configuration mixing them in one list is refused. `fallback_model` stays inside one agent, and
-  must be among the models its upstream allows.
+- Agents share one option, `billing_mode`, with the names proposed for Claude Code in #83:
+  `subscription`, `api_key`, and `none` for a local model that bills nobody. It is shown in
+  `goblins` output and the console.
+- `claude-cli` and `codex-cli` default to `subscription`, and their guards against API keys stay
+  in that mode. #83 proposes an opt-in `api_key` mode for `claude-cli` only. This ADR does not
+  decide it.
+- `opencode` has no subscription to default to, so it must say `api_key` or `none`.
+- Keys are always references, `api_key_env` or `api_key_file`. For OpenCode they belong to the
+  gateway's upstream, and on the agent they are refused with a message saying so. #83 puts them on
+  the agent.
+- **No fallback between `subscription` and `api_key`, in either direction**, on any error.
+- **Reviewer lists need a new rule for this.** When a reviewer has no quota, the next in
+  `stages.reviewers` takes over, which could move a review from a subscription to a paid key. A
+  list mixing the two modes is refused, whatever the agent types. `none` can be mixed with either.
+- `fallback_model` stays inside one agent, and must be among the models its upstream allows.
+
+**Why the key is placed differently in #83.** There, the key would sit in Claude Code's container,
+with the same boundary as its login today: a restricted mode that ignores project settings, hooks
+and MCP servers (ADR 0004), itself only partly verified (threat model, gap 7). OpenCode has no
+such mode. It loads project configuration and plugins into the process that holds the key unless
+several settings are all right. A gateway would protect a Claude key better too, but it would need
+a custom base URL, which #83 leaves out of scope, and the Anthropic Messages API, which this
+gateway's first version does not support.
 
 | | `policy.max_task_tokens` | Gateway limit per run |
 | --- | --- | --- |
@@ -160,9 +176,9 @@ deliberate: a version is accepted only once the adversarial tests below pass aga
 Neither is a spending guarantee, as tokens are not money. **Only a cap set at the provider is a
 hard limit**, and the documentation must say so. OpenCode's ACP usage omitted title calls and
 subagents in our runs, so after each run the adapter asks the gateway for its count and reports
-that. `max_run_tokens` is required with `billing: api`, and an upstream that reports no usage is
-refused there. OpenCode's `cost` is computed from a price catalog, so it is never shown as money
-spent.
+that. `max_run_tokens` is required with `billing_mode: api_key`, and an upstream that reports no
+usage is refused there. OpenCode's `cost` is computed from a price catalog, so it is reported as
+an estimate only.
 
 ### 6. When it refuses to run
 
@@ -196,7 +212,7 @@ agents:
     max_concurrent: 1
     options:
       image: goblins-agent-opencode:2.6.6
-      billing: api
+      billing_mode: api_key   # or none, for a local model
       gateway: http://model-gateway:8080
       run_token_key_file: /run/secrets/run-token-key
       upstream: deepseek
@@ -227,18 +243,21 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
 - **Protocol:** malformed output, another version, an unknown model, an unexpected `ask`, 401,
   402, 429 and 5xx, cancel, timeout, and resume after a restart each end in the right Goblins
   error.
-- **Billing:** no opt-in, a mixed reviewer list and a missing limit are refused at startup, and
-  the existing Claude and Codex tests pass unchanged.
+- **Billing:** a missing `billing_mode`, a key on the agent, a mixed reviewer list and a missing
+  limit are refused at startup, and the existing subscription tests of Claude and Codex pass
+  unchanged.
 
 ## Implementation, in small pull requests
 
-1. Billing class on agents, and the reviewer list rule.
+1. `billing_mode` on agents, and the reviewer list rule. #83 needs the same change, so whichever
+   comes first adds it.
 2. `goblins model-gateway`: tokens, injection, limits, and its tests.
 3. The `model` network policy on Docker and Kubernetes, with Compose and Helm support.
 4. The OpenCode image and ACP driver, tested against a fake ACP server.
 5. The adversarial suite against the pinned OpenCode, in CI.
 6. The `opencode` adapter, registered only here, with the contract tests.
-7. Documentation and threat model, then a real smoke test, run by an operator with their own key.
+7. Documentation, the threat model and ADR 0002, which says Goblins never reads model API keys,
+   then a real smoke test, run by an operator with their own key.
 
 ## Consequences
 
@@ -254,7 +273,7 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
    *Recommended.*
 2. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
    alternative, as in the issue's example, is one file and a wider exposure.
-3. **Refuse reviewer lists mixing subscription and billable agents?** *Recommended.* The
+3. **Refuse reviewer lists mixing `subscription` and `api_key` agents?** *Recommended.* The
    alternative is an explicit per-project opt-in.
 4. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
 5. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
