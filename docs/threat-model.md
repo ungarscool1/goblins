@@ -86,6 +86,10 @@ outcomes, none of which can approve, merge, resolve a thread or widen the design
 and mentions neutralized and are bounded. Automated reviews are only ever comments, so they cannot
 satisfy branch protection. Goblins has no code path that dismisses a review or resolves a thread.
 
+An analysis tool such as [PR Lens](pr-lens.md) reads hostile files, so its report is untrusted too. It
+runs in a sandbox with no login, token or network. A report is refused whole if it is oversized,
+departs from its schema, names a path outside the repository or is about another commit.
+
 ### Other people's pull requests
 
 `fix` runs the implementer on code that someone other than Goblins wrote, and pushes what it makes to

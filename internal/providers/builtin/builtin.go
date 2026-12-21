@@ -13,6 +13,7 @@ import (
 	gh "github.com/ungarscool1/goblins/internal/providers/github"
 	"github.com/ungarscool1/goblins/internal/providers/jira"
 	"github.com/ungarscool1/goblins/internal/providers/knowledge"
+	"github.com/ungarscool1/goblins/internal/providers/prlens"
 	"github.com/ungarscool1/goblins/internal/runtime/docker"
 	"github.com/ungarscool1/goblins/internal/runtime/kubernetes"
 )
@@ -32,5 +33,6 @@ func Registry(world *fake.World) *providers.Registry {
 	environment.Register(r)
 	knowledge.Register(r)
 	external.Register(r)
+	prlens.Register(r)
 	return r
 }

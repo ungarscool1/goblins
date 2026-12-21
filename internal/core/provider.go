@@ -65,6 +65,9 @@ const (
 
 	// CapReviewWorkspace asks the orchestrator for a pinned checkout and diff.
 	CapReviewWorkspace Capability = "review.workspace"
+	// CapReviewAdvisory marks a provider whose findings are added to a review, but which is no
+	// independent review by itself, such as a static analysis.
+	CapReviewAdvisory Capability = "review.advisory"
 
 	CapRuntimeVolumes Capability = "runtime.volumes"
 	// CapRuntimeServices runs service containers next to a workload, on a private network.

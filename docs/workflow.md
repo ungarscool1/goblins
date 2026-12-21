@@ -164,6 +164,9 @@ A review looks at one exact commit, once per commit and prompt version. Reviewer
 order: the project's `review` provider, then each of `stages.reviewers`. No reviewer is required by
 the code, and none is assumed.
 
+A provider that only advises, such as [PR Lens](pr-lens.md), is not in that order. It runs first, and its
+findings are added to those of the reviewer. If it fails, the review goes on without it.
+
 | Situation                                        | Effect                                        |
 | ------------------------------------------------ | --------------------------------------------- |
 | Reviewer has no login, no quota or lacks a feature | The next reviewer takes over                |
