@@ -40,11 +40,11 @@ func (m *machine) pauseForLimit(o *core.JobOutcome, msg string) {
 	case core.KindRateLimited:
 		pause("agent rate limited")
 	case core.KindAuthRequired:
-		pause("agent login is required")
+		words := m.authWords()
+		pause(words.reason)
 		if n == 1 {
-			m.notify(core.SeverityAction, "Agent login required", msg)
-			m.comment("Goblins paused: the agent needs a person to log in again on the " +
-				"installation. Work resumes automatically afterwards.")
+			m.notify(core.SeverityAction, words.title, msg)
+			m.comment(words.comment)
 		}
 	default:
 		pause("agent usage limit reached")

@@ -53,9 +53,23 @@ implementer's agent on its default model. To use something cheaper, set `stages.
 be on the implementer's runtime. If that run fails, the pull request still goes out, described from the
 approved design instead.
 
+## Who pays for an agent
+
+`billing_mode` in an agent's `options` says who pays for its runs:
+
+| Value | Meaning |
+| --- | --- |
+| `subscription` | A plan someone logged in with. The default for `claude-cli`, and the only mode of `codex-cli`, which has no such option |
+| `api_key` | An API key, billed per token. `claude-cli` only, with `api_key_env` or `api_key_file` ([claude.md](claude.md#using-an-api-key)) |
+
+No error ever moves work from one to the other. That is why `stages.reviewers`, where each agent takes
+over when those before it are unavailable, cannot mix them: such a configuration is refused at startup.
+`goblins doctor`, the startup log and the console show each agent's billing.
+
 ## Usage limits and budgets
 
-Goblins runs on subscriptions, so it works from what a CLI reports and never estimates what is left.
+Goblins runs on subscriptions by default, so it works from what a CLI reports and never estimates what
+is left.
 
 When an agent reports a usage limit, a rate limit or a lost login, the task pauses with its job, session and
 branch intact, and everything else queued on that agent's account waits too. Other accounts keep
@@ -82,7 +96,9 @@ implementer's agent and runtime. Without it, the implementer's settings apply.
 
 Concurrency stays per account, with `max_concurrent` on an agent. Among jobs of equal priority, the
 project running the fewest goes first. A project that does not name an agent never runs it. What each
-run reports using is kept in its transcript.
+run reports using is kept in its transcript. With `billing_mode: api_key`, that includes failed
+runs, and the CLI's estimate of the cost. None of these settings is a spending cap: set one in the
+provider's console.
 
 ## Comment layout
 

@@ -132,6 +132,12 @@ An agent's subscription login is the most valuable thing a workload holds. On Ku
 | A token instead | `oauth_token_env` on the agent, from `existingSecret`. It reaches agent pods as a Secret reference, never in the pod spec |
 | Separate installations | One namespace, claim and release per installation, as with Compose projects |
 
+An agent with `billing_mode: api_key` has no login. Put its key in `existingSecret` and name it with
+`api_key_env`. It reaches agent pods the way a token does, as a reference to a Secret deleted with the pod. Anyone
+who can read Secrets in the workloads namespace while an agent runs can read the key, and use it
+anywhere. Its `session_volume` is a claim with sessions and no login
+([claude.md](claude.md#using-an-api-key)).
+
 A `ReadWriteOnce` claim is attached to one node at a time, so two agent runs sharing a login are
 serialized by the scheduler's per-agent limit (`max_concurrent: 1`). Raise it only with a storage
 class offering `ReadWriteMany`.

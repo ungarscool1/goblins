@@ -12,7 +12,7 @@ container do not solve this, since the agent process itself must read them.
 
 | Workload          | Credentials        | Runs repo code | Network         |
 | ----------------- | ------------------ | -------------- | --------------- |
-| Agent             | Agent subscription | No             | Egress          |
+| Agent             | Agent subscription, or API key ([ADR 0011](0011-claude-api-key-opt-in.md)) | No | Egress |
 | Validation        | None               | Yes            | None by default |
 | Workspace prepare | SCM, short-lived   | No             | Egress          |
 | Commit and bundle | None               | No             | None            |

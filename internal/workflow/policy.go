@@ -64,6 +64,8 @@ type Policy struct {
 	PlannerLimitKey     string
 	ImplementerLimitKey string
 	ReviewerLimitKey    string
+	// APIBilledKeys are the limit keys of agents that use an API key, not a login.
+	APIBilledKeys map[string]bool
 }
 
 // DefaultPolicy returns conservative defaults.

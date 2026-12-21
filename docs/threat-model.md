@@ -8,6 +8,7 @@ it protects, how, and what it does not.
 | Asset                    | Where it lives                     | Impact if taken                    |
 | ------------------------ | ---------------------------------- | ---------------------------------- |
 | Agent subscription login | Agent config volume, or env token  | Use of your account and its usage  |
+| Model API key, only with `billing_mode: api_key` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
 | GitHub App private key   | Orchestrator only                  | Access to all installed repositories |
 | Installation tokens      | Orchestrator; prepare and publish workloads | One repository, about an hour |
 | Webhook secret           | Orchestrator                       | Forged events; still subject to permission checks |
@@ -57,7 +58,9 @@ GitHub, Anthropic or Docker being compromised.
 | Secret values readable in pod specs   | Secrets are Secret objects referenced by key, owned by the pod | Go code, Kubernetes |
 | Forged or replayed webhook            | HMAC checked first, repository allow-list, idempotent event identity | Go code |
 | Comment loop with itself              | Automation's comments are ignored                            | Go code     |
-| Paid API fallback                     | Billing variables unset, API key options refused, API-keyed sessions discarded | Go code, wrapper |
+| Paid API fallback                     | Billing variables unset, API key options refused without `billing_mode: api_key`, API-keyed sessions discarded, reviewers mixing subscriptions and keys refused at startup | Go code, wrapper |
+| An API key agent uses or sends another credential | Only the configured key is passed; other credentials and custom endpoints are unset; a run reporting any other source is discarded | Go code, wrapper |
+| A repository steals the API key through CLI settings, hooks or MCP | Restricted mode ignores them, and file tools cannot read the process environment. Checked with a canary key ([ADR 0011](adr/0011-claude-api-key-opt-in.md)) | CLI restricted mode |
 | Runaway cost                          | Concurrency limits, bounded loops, deadlines, pause on quota, a token budget per task (`max_task_tokens`) | Go code |
 | Secrets in logs                       | `core.Secret`, redacting logger and transcript, no raw CLI output in messages | Go code |
 | Secrets in check output on the ticket | Validation gets no credentials; output is redacted, bounded and fenced. Redaction only knows common shapes, so a secret a repository already holds can still be printed | Go code, separate containers |
@@ -91,10 +94,12 @@ a draft of its own, so read it before merging, like any other.
 
 These are real and accepted for P0. Read them before pointing Goblins at anything sensitive.
 
-1. **The login is in the same container as the agent process.** The boundary around it is the CLI's
+1. **The login or API key is in the same container as the agent process.** The boundary around it is the CLI's
    restricted mode, which is enforced by the CLI, not the kernel. A bug there, or in the agent, could
    expose it. A credential gateway does not work with today's subscription CLIs: see
-   [ADR 0008](adr/0008-runner-and-sandbox.md). What is enforced is that no other workload can get it.
+   [ADR 0008](adr/0008-runner-and-sandbox.md). One could work with an API key, and is not built: see
+   [ADR 0011](adr/0011-claude-api-key-opt-in.md). What is enforced is that no other workload can get
+   it. For a key, use a Console workspace of its own with a spend limit, and the egress proxy.
 2. **Agents reach the internet, unless the egress proxy is on.** Without it, a prompt-injected agent
    could send what it can read, the workspace, anywhere. With `egress_proxy`, it reaches the listed
    hosts only, enforced by the network; the agent's own provider is still one of them. Do not run an
@@ -107,10 +112,11 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
    console, an operator acts under their configured name, and anyone holding their token is them.
 6. **Tests with network access** can reach anything the bridge routes to, including your LAN, if you
    set `network: egress`. They still have no credentials.
-7. **Restricted mode is only partly verified.** One real run, on CLI 2.1.310 on macOS rather than the
-   agent image, confirmed the flags are accepted, that only the allowed tools are offered, and the
-   stream format. Whether it stops `Read` reaching the login files, and session resume across
-   containers, are untested. Check both with a throwaway login, per [claude.md](claude.md).
+7. **Restricted mode is only partly verified.** Offline, in the agent image with CLI 2.1.316, a fake
+   API and canary credentials, it refused file tools every path we tried outside the workspace, the
+   configuration volume and `/proc/*/environ` included, and ignored hostile project settings
+   ([ADR 0011](adr/0011-claude-api-key-opt-in.md)). That is not proof for every path, tool or later
+   version. Session resume across containers with a real login is untested.
 8. **Named volumes have no size limit.** A hostile repository could fill the disk.
 9. **A compromised orchestrator controls its Docker engine.** The proxy filters API paths, not what
    a created container asks for, so it could start a privileged container or mount host paths. Run
