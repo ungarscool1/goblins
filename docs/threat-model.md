@@ -54,6 +54,7 @@ GitHub, Anthropic or Docker being compromised.
 | One project or installation reads another's memory | Namespaces per installation and project; imports land in the namespace given | Go code, database |
 | Unattended re-login, security keys    | Never attempted: an expired login pauses the task for a person, and MFA is never bypassed | Go code |
 | Cluster API from a worker pod         | No service account token, no service links, network policies deny the cluster's addresses | Go code, Kubernetes |
+| A worker pod gets the control plane's secrets or secret provider identity | The chart's secrets, volumes, annotations and identity go to the control plane's pod only, in another namespace; it cannot read Secrets either ([kubernetes.md](kubernetes.md#secrets)) | Chart, Kubernetes |
 | Secret values readable in pod specs   | Secrets are Secret objects referenced by key, owned by the pod | Go code, Kubernetes |
 | Forged or replayed webhook            | HMAC checked first, repository allow-list, idempotent event identity | Go code |
 | Comment loop with itself              | Automation's comments are ignored                            | Go code     |
