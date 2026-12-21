@@ -60,6 +60,7 @@ func memorySources(ctx context.Context, cfg config.Config, o app.Options,
 	if err != nil {
 		return err
 	}
+	defer sys.Close()
 	pr, ok := sys.Projects[f.project]
 	if !ok {
 		return fmt.Errorf("no project %s", f.project)

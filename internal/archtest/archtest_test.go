@@ -106,6 +106,20 @@ var forbiddenImports = map[string][]string{
 	// Adapters cannot reach the state machine or storage, so they cannot drive
 	// workflow transitions directly.
 	"internal/providers": {module + "/internal/workflow", module + "/internal/storage", module + "/internal/scheduler", module + "/internal/pipeline", module + "/internal/app", module + "/internal/api"},
+	// Providers in other repositories build against the SDK alone.
+	"sdk": {module + "/internal"},
+}
+
+// The SDK is what other programs depend on, so it brings nothing but the standard library.
+func TestSDKHasNoDependencies(t *testing.T) {
+	for _, file := range goFiles(t, filepath.Join(repoRoot(t), "sdk")) {
+		for _, imp := range imports(t, file) {
+			host, _, _ := strings.Cut(imp, "/")
+			if strings.Contains(host, ".") && !strings.HasPrefix(imp, module+"/sdk/") {
+				t.Errorf("%s imports %s", file, imp)
+			}
+		}
+	}
 }
 
 func TestDependencyRules(t *testing.T) {

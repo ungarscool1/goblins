@@ -52,6 +52,10 @@ GitHub, Anthropic or Docker being compromised.
 | A ticket or model runs a sensitive change unattended | Unattended needs a person's label; scope is decided from the commit's paths; leaving it withdraws the approval before anything is published ([ADR 0009](adr/0009-blueprint-and-approval-profiles.md)) | Go code |
 | A repository or ticket adds a tool    | Tools come from the agent's image and the operator's stage list only; repository MCP, hooks and skills are ignored | Go code, CLI flags |
 | A ticket or model rewrites what agents are told | Memories reach agents only once a person accepts them; documents are data in a delimiter; only plain words reach wiki queries | Go code |
+| A ticket, repository or agent runs a program as a provider | External programs come from the operator's configuration only, by absolute path, and one that anyone can replace is refused ([ADR 0012](adr/0012-out-of-process-providers.md)) | Go code |
+| An external provider does more than intended | Capabilities it offers count only if the operator allowed them; calls and answers stay in its containers; it cannot report on pull requests | Go code |
+| An external provider reads the orchestrator's credentials | It gets its own secrets only and inherits no environment; on Linux the orchestrator's memory and environment are closed to it | Go code, Linux |
+| An external provider's output breaks or floods something | Sizes, identifiers, URLs and event types checked; logs and errors bounded and redacted; killed when it breaks the protocol | Go code |
 | One project or installation reads another's memory | Namespaces per installation and project; imports land in the namespace given | Go code, database |
 | Unattended re-login, security keys    | Never attempted: an expired login pauses the task for a person, and MFA is never bypassed | Go code |
 | Cluster API from a worker pod         | No service account token, no service links, network policies deny the cluster's addresses | Go code, Kubernetes |
@@ -124,3 +128,6 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
    Kubernetes, the orchestrator's role is confined to the workloads namespace, and the namespace's
    `restricted` Pod Security admission refuses privileged pods whoever asks
    ([kubernetes.md](kubernetes.md)).
+10. **An external provider is not sandboxed.** It runs as the orchestrator's user, and can read that
+   user's files, such as the database and key files. Install only programs you trust, or run them
+   through a sandboxing wrapper ([external-providers.md](external-providers.md)).

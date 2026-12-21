@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -57,6 +58,8 @@ type System struct {
 	Metrics   *observability.Metrics
 	// Spans exports spans to a collector, when tracing has an endpoint.
 	Spans *observability.OTLPExporter
+
+	closers []io.Closer
 }
 
 // OpenStore opens the configured database.
@@ -106,8 +109,10 @@ func build[T core.Provider](b *builder, kind providers.Kind, set config.Provider
 	return t, nil
 }
 
-// Build constructs all providers and services. It starts nothing.
-func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options) (*System, error) {
+// Build constructs all providers and services. It starts no work, only the external providers'
+// processes, which have to say what they can do. Close the system to stop them.
+func Build(cfg config.Config, store core.StateStore, log *slog.Logger,
+	o Options) (_ *System, err error) {
 	now := o.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -117,6 +122,12 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options
 		deps:    providers.Deps{Log: log, Installation: cfg.Installation.Name, DataDir: cfg.Installation.DataDir, Getenv: os.LookupEnv, Now: now}}
 	sys := &System{Store: store, Webhooks: map[string]core.EventSource{}, Projects: map[string]*pipeline.Project{}, Agents: map[string]core.AgentProvider{}, Runtimes: map[string]core.ExecutionRuntime{},
 		Metrics: observability.NewMetrics()}
+	defer func() {
+		sys.closers = closers(b.seen)
+		if err != nil {
+			sys.Close()
+		}
+	}()
 
 	policies := map[string]workflow.Policy{}
 	var routes []scheduler.Route
@@ -346,6 +357,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) er
 	if err != nil {
 		return err
 	}
+	defer sys.Close()
 	for _, w := range sys.Warnings {
 		log.Warn("configuration warning", "detail", w)
 	}

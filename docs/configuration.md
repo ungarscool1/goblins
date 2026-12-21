@@ -40,6 +40,11 @@ it with `tracker_container` on the project. Event sources that list what they se
 GitHub's `repositories` or Jira's `projects`, are only routed and polled for those. See
 [jira.md](jira.md).
 
+## External providers
+
+An instance of `type: external` is a program of yours, named by absolute path in this file and nowhere
+else. See [external-providers.md](external-providers.md).
+
 ## Operator console
 
 `console` turns on the web console and its API, on a port of their own, with a token per
