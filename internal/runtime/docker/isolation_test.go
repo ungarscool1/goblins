@@ -12,6 +12,31 @@ import (
 	"github.com/ungarscool1/goblins/internal/core"
 )
 
+type createdNetwork struct {
+	Internal bool
+	Options  map[string]string
+}
+
+// networkHandler is an engine that refuses to tell an empty version, and has a network already
+// unless existing is empty.
+func networkHandler(version, existing string, created *createdNetwork) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.URL.Path == "/version" && version == "":
+			w.WriteHeader(http.StatusForbidden)
+		case req.URL.Path == "/version":
+			_, _ = io.WriteString(w, version)
+		case req.URL.Path == "/networks/create":
+			_ = json.NewDecoder(req.Body).Decode(created)
+			if existing != "" {
+				w.WriteHeader(http.StatusConflict)
+			}
+		default:
+			_, _ = io.WriteString(w, existing)
+		}
+	}
+}
+
 func TestInternalNetworksAreIsolatedWhereTheEngineCan(t *testing.T) {
 	const v28 = `{"ApiVersion":"1.48"}`
 	const plain = `"Driver":"bridge","Internal":true`
@@ -40,25 +65,8 @@ func TestInternalNetworksAreIsolatedWhereTheEngineCan(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var created struct {
-				Internal bool
-				Options  map[string]string
-			}
-			r := engineStub(t, func(w http.ResponseWriter, req *http.Request) {
-				switch {
-				case req.URL.Path == "/version" && tc.version == "":
-					w.WriteHeader(http.StatusForbidden)
-				case req.URL.Path == "/version":
-					_, _ = io.WriteString(w, tc.version)
-				case req.URL.Path == "/networks/create":
-					_ = json.NewDecoder(req.Body).Decode(&created)
-					if tc.existing != "" {
-						w.WriteHeader(http.StatusConflict)
-					}
-				default:
-					_, _ = io.WriteString(w, tc.existing)
-				}
-			})
+			var created createdNetwork
+			r := engineStub(t, networkHandler(tc.version, tc.existing, &created))
 			var log bytes.Buffer
 			r.opts.Log = slog.New(slog.NewTextHandler(&log, nil))
 			err := r.ensureInternal(t.Context(), "n", nil)
