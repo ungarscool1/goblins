@@ -61,15 +61,8 @@ func (p *Pipeline) triage(ctx context.Context, jc scheduler.JobContext) (any, er
 	if err := core.Negotiate(pr.SCM, core.CapSCMThreadReply); err != nil {
 		return nil, err
 	}
-	design := ""
-	if a := jc.Task.Approval; a != nil {
-		d, err := p.approvedDesign(ctx, jc.Task, a.Revision)
-		if err != nil {
-			return nil, err
-		}
-		design = d.Body
-	}
-	if err := p.syncWorkspace(ctx, jc, pr, payload.SHA); err != nil {
+	scope, err := p.triageScope(ctx, jc, pr, payload.SHA)
+	if err != nil {
 		return nil, err
 	}
 	stage := pr.Implementer
@@ -78,7 +71,7 @@ func (p *Pipeline) triage(ctx context.Context, jc scheduler.JobContext) (any, er
 	}
 	res, err := p.runAgent(ctx, jc, stage, core.RoleTriager, core.AgentRequest{
 		SystemPrompt: triagerSystem,
-		Prompt:       TriagePrompt(jc.Task, design, payload),
+		Prompt:       TriagePrompt(jc.Task, scope, payload),
 		Policy:       core.ToolPolicy{},
 		Workspace: core.Mount{Volume: p.volume(jc.Task, "impl"), Target: workspace.Mount,
 			ReadOnly: true},
@@ -100,15 +93,45 @@ func (p *Pipeline) triage(ctx context.Context, jc scheduler.JobContext) (any, er
 	return workflow.TriageResult{SessionID: res.SessionID, Items: items}, nil
 }
 
+// triageScope checks out the commit to judge, and returns what bounds a correction: the approved
+// design or, on somebody else's pull request, which has none, what it changes.
+func (p *Pipeline) triageScope(ctx context.Context, jc scheduler.JobContext, pr *Project,
+	sha string) (string, error) {
+	if jc.Task.Foreign() {
+		if _, err := p.syncForeign(ctx, jc, pr, sha); err != nil {
+			return "", err
+		}
+		return p.scopeDiff(ctx, jc, pr)
+	}
+	design := ""
+	if a := jc.Task.Approval; a != nil {
+		d, err := p.approvedDesign(ctx, jc.Task, a.Revision)
+		if err != nil {
+			return "", err
+		}
+		design = d.Body
+	}
+	return design, p.syncWorkspace(ctx, jc, pr, sha)
+}
+
 // TriagePrompt builds a prompt from what is outstanding, newest findings last. When over budget,
-// older findings go without their whole conversation, keeping what they are about.
-func TriagePrompt(task core.Task, design string, payload workflow.TriagePayload) string {
+// older findings go without their whole conversation, keeping what they are about. scope is what
+// triageScope returns.
+func TriagePrompt(task core.Task, scope string, payload workflow.TriagePayload) string {
 	nonce := newNonce()
 	var b strings.Builder
 	fmt.Fprintf(&b,
 		"Judge these findings on pull request %s at commit %s, which is checked out read-only in the working directory.\n\n", prNumber(task), payload.SHA)
-	if design != "" {
-		b.WriteString(dataBlock("approved design", nonce, capText(design,
+	switch {
+	case task.Foreign():
+		b.WriteString("Somebody else wrote this pull request, and it has no approved design. " +
+			"Its scope is what it already changes, shown below: a finding that asks for more " +
+			"than that is design_change.\n\n")
+		b.WriteString(dataBlock("pull request title", nonce, capText(task.Title,
+			maxCommentBytes)) + "\n\n")
+		b.WriteString(dataBlock("diff", nonce, capText(scope, maxScopeDiff)) + "\n\n")
+	case scope != "":
+		b.WriteString(dataBlock("approved design", nonce, capText(scope,
 			maxTicketBytes*2)) + "\n\n")
 	}
 	if len(payload.Checks) > 0 {

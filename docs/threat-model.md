@@ -68,7 +68,9 @@ GitHub, Anthropic or Docker being compromised.
 | Another site acts through a logged-in browser | `SameSite=Strict` session cookie, a per-session form token, cross-site requests refused; the API takes bearer tokens only | Go code |
 | Ticket or transcript text runs in the console | Everything escaped, no Markdown, a policy that allows no script, no framing | Go code, browser |
 | Console bypasses the workflow         | Actions are operator comments: the workflow applies its usual rules and records who acted | Go code |
-| Agent pushes to a protected branch    | Only `goblins/*`, never forced; App lacks workflow permission | Go code, GitHub |
+| Agent pushes to a protected branch    | Only `goblins/*`, or the branch of a pull request someone with access commanded a `fix` on; never forced; App lacks workflow permission | Go code, GitHub |
+| Someone without access commands work on a pull request | Off by default, with a separate gate for writing; the whole comment must be the command; access read from the SCM, and again before each agent run and the push | Go code |
+| A correction overwrites someone's commits, or lands in a fork | Pinned to one head, compared again right before a plain push; forks are never pushed to | Go code, Git |
 
 ### Review feedback
 
@@ -78,6 +80,15 @@ reach a prompt. Reviewer text is data inside a delimiter it cannot predict. A mo
 outcomes, none of which can approve, merge, resolve a thread or widen the design. Replies have markers
 and mentions neutralized and are bounded. Automated reviews are only ever comments, so they cannot
 satisfy branch protection. Goblins has no code path that dismisses a review or resolves a thread.
+
+### Other people's pull requests
+
+`fix` runs the implementer on code that someone other than Goblins wrote, and pushes what it makes to
+their branch. The person commanding it vouches for that, as there is no design to approve. The author
+of the branch can push to the repository already, since forks are refused, but what the code says is
+still untrusted: it is data to the model, runs only in the checks' containers, and the files in
+`trusted_paths` come from where the branch left its base, not from the branch. The pushed commit is not
+a draft of its own, so read it before merging, like any other.
 
 ## Known gaps
 

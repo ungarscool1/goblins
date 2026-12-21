@@ -10,10 +10,10 @@
 # An entry is not a licence to add more. New code goes in under budget; the
 # backlog exists so the cleanup can land module by module.
 
-width . 330
+width . 326
 
 file internal/providers/contract/contract.go 606
 file internal/storage/store.go 658
-file internal/workflow/machine.go 724
+file internal/workflow/machine.go 710
 
 review internal/runtime/workspace/workspace.go 2

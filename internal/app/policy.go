@@ -23,6 +23,7 @@ func policyFor(pc config.Project) workflow.Policy {
 	p.IntakeLabel = c.IntakeLabel
 	p.ReviewPullRequests = c.ReviewPullRequests
 	p.BotLogins = c.BotLogins
+	p.Commands = commandsFor(c.PullRequestCommands)
 	if c.MaxPlanLoops > 0 {
 		p.MaxPlanLoops = c.MaxPlanLoops
 	}

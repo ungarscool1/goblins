@@ -113,7 +113,7 @@ func (e *Engine) process(ctx context.Context, ev core.Event, now time.Time) erro
 	case ev.Source == SourceOperator:
 		facts.ActorPermission = core.PermissionAdmin
 	case needsPermission(ev) && (current == nil || !Terminal(current.State) ||
-		current.State == core.StateFailed):
+		current.State == core.StateFailed || commandIn(ev, policy) != ""):
 		perm, err := e.Auth.Permission(ctx, ev.Project, ev.Subject, ev.Actor)
 		switch {
 		case err == nil:
@@ -138,7 +138,7 @@ func (e *Engine) process(ctx context.Context, ev core.Event, now time.Time) erro
 	if current != nil && current.ResumeState != "" {
 		resumeTo = current.ResumeState
 	}
-	if !CheckTransition(d.From, d.Task.State, resumeTo) {
+	if !CheckTaskTransition(d.Task.Kind, d.From, d.Task.State, resumeTo) {
 		// A bug in the table or machine must stop the task, not corrupt it.
 		e.Log.Error("illegal transition refused", "task", d.Task.ID, "from", d.From, "to", d.Task.State)
 		return core.Errorf(core.KindInternal, "workflow.process", "illegal transition %s -> %s", d.From, d.Task.State)
