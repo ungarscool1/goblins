@@ -28,7 +28,8 @@ task that needs them again after a restart becomes `blocked`.
 
 You need a dedicated machine or VM running Docker with Docker Compose (see "Where to run it" under
 [Operations](#operations)), a repository you control, and a paid
-Claude subscription. **No model API key is used anywhere.** Kubernetes is not required.
+Claude subscription. **No model API key is used** unless an agent
+[opts in](claude.md#using-an-api-key). Kubernetes is not required.
 
 ### 1. Copy the configuration
 

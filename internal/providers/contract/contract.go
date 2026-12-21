@@ -213,7 +213,7 @@ func SourceControl(t *testing.T, build func(t *testing.T) SCMHarness) {
 		if err != nil || !created {
 			t.Fatalf("create = %v, %v", created, err)
 		}
-		if pr.Number == "" || pr.Head != h.WorkBranch || !pr.Open {
+		if pr.Number == "" || pr.Head != h.WorkBranch || !pr.Open || !pr.SameRepo() {
 			t.Fatalf("pr not canonical: %+v", pr)
 		}
 		d.Title = "second"

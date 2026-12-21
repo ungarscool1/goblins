@@ -8,6 +8,7 @@ it protects, how, and what it does not.
 | Asset                    | Where it lives                     | Impact if taken                    |
 | ------------------------ | ---------------------------------- | ---------------------------------- |
 | Agent subscription login | Agent config volume, or env token  | Use of your account and its usage  |
+| Model API key, only with `billing_mode: api_key` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
 | GitHub App private key   | Orchestrator only                  | Access to all installed repositories |
 | Installation tokens      | Orchestrator; prepare and publish workloads | One repository, about an hour |
 | Webhook secret           | Orchestrator                       | Forged events; still subject to permission checks |
@@ -51,6 +52,10 @@ GitHub, Anthropic or Docker being compromised.
 | A ticket or model runs a sensitive change unattended | Unattended needs a person's label; scope is decided from the commit's paths; leaving it withdraws the approval before anything is published ([ADR 0009](adr/0009-blueprint-and-approval-profiles.md)) | Go code |
 | A repository or ticket adds a tool    | Tools come from the agent's image and the operator's stage list only; repository MCP, hooks and skills are ignored | Go code, CLI flags |
 | A ticket or model rewrites what agents are told | Memories reach agents only once a person accepts them; documents are data in a delimiter; only plain words reach wiki queries | Go code |
+| A ticket, repository or agent runs a program as a provider | External programs come from the operator's configuration only, by absolute path, and one that anyone can replace is refused ([ADR 0012](adr/0012-out-of-process-providers.md)) | Go code |
+| An external provider does more than intended | Capabilities it offers count only if the operator allowed them; calls and answers stay in its containers; it cannot report on pull requests | Go code |
+| An external provider reads the orchestrator's credentials | It gets its own secrets only and inherits no environment; on Linux the orchestrator's memory and environment are closed to it | Go code, Linux |
+| An external provider's output breaks or floods something | Sizes, identifiers, URLs and event types checked; logs and errors bounded and redacted; killed when it breaks the protocol | Go code |
 | One project or installation reads another's memory | Namespaces per installation and project; imports land in the namespace given | Go code, database |
 | Unattended re-login, security keys    | Never attempted: an expired login pauses the task for a person, and MFA is never bypassed | Go code |
 | Cluster API from a worker pod         | No service account token, no service links, network policies deny the cluster's addresses | Go code, Kubernetes |
@@ -58,7 +63,9 @@ GitHub, Anthropic or Docker being compromised.
 | Secret values readable in pod specs   | Secrets are Secret objects referenced by key, owned by the pod | Go code, Kubernetes |
 | Forged or replayed webhook            | HMAC checked first, repository allow-list, idempotent event identity | Go code |
 | Comment loop with itself              | Automation's comments are ignored                            | Go code     |
-| Paid API fallback                     | Billing variables unset, API key options refused, API-keyed sessions discarded | Go code, wrapper |
+| Paid API fallback                     | Billing variables unset, API key options refused without `billing_mode: api_key`, API-keyed sessions discarded, reviewers mixing subscriptions and keys refused at startup | Go code, wrapper |
+| An API key agent uses or sends another credential | Only the configured key is passed; other credentials and custom endpoints are unset; a run reporting any other source is discarded | Go code, wrapper |
+| A repository steals the API key through CLI settings, hooks or MCP | Restricted mode ignores them, and file tools cannot read the process environment. Checked with a canary key ([ADR 0011](adr/0011-claude-api-key-opt-in.md)) | CLI restricted mode |
 | Runaway cost                          | Concurrency limits, bounded loops, deadlines, pause on quota, a token budget per task (`max_task_tokens`) | Go code |
 | Secrets in logs                       | `core.Secret`, redacting logger and transcript, no raw CLI output in messages | Go code |
 | Secrets in check output on the ticket | Validation gets no credentials; output is redacted, bounded and fenced. Redaction only knows common shapes, so a secret a repository already holds can still be printed | Go code, separate containers |
@@ -66,7 +73,9 @@ GitHub, Anthropic or Docker being compromised.
 | Another site acts through a logged-in browser | `SameSite=Strict` session cookie, a per-session form token, cross-site requests refused; the API takes bearer tokens only | Go code |
 | Ticket or transcript text runs in the console | Everything escaped, no Markdown, a policy that allows no script, no framing | Go code, browser |
 | Console bypasses the workflow         | Actions are operator comments: the workflow applies its usual rules and records who acted | Go code |
-| Agent pushes to a protected branch    | Only `goblins/*`, never forced; App lacks workflow permission | Go code, GitHub |
+| Agent pushes to a protected branch    | Only `goblins/*`, or the branch of a pull request someone with access commanded a `fix` on; never forced; App lacks workflow permission | Go code, GitHub |
+| Someone without access commands work on a pull request | Off by default, with a separate gate for writing; the whole comment must be the command; access read from the SCM, and again before each agent run and the push | Go code |
+| A correction overwrites someone's commits, or lands in a fork | Pinned to one head, compared again right before a plain push; forks are never pushed to | Go code, Git |
 
 ### Review feedback
 
@@ -77,14 +86,25 @@ outcomes, none of which can approve, merge, resolve a thread or widen the design
 and mentions neutralized and are bounded. Automated reviews are only ever comments, so they cannot
 satisfy branch protection. Goblins has no code path that dismisses a review or resolves a thread.
 
+### Other people's pull requests
+
+`fix` runs the implementer on code that someone other than Goblins wrote, and pushes what it makes to
+their branch. The person commanding it vouches for that, as there is no design to approve. The author
+of the branch can push to the repository already, since forks are refused, but what the code says is
+still untrusted: it is data to the model, runs only in the checks' containers, and the files in
+`trusted_paths` come from where the branch left its base, not from the branch. The pushed commit is not
+a draft of its own, so read it before merging, like any other.
+
 ## Known gaps
 
 These are real and accepted for P0. Read them before pointing Goblins at anything sensitive.
 
-1. **The login is in the same container as the agent process.** The boundary around it is the CLI's
+1. **The login or API key is in the same container as the agent process.** The boundary around it is the CLI's
    restricted mode, which is enforced by the CLI, not the kernel. A bug there, or in the agent, could
    expose it. A credential gateway does not work with today's subscription CLIs: see
-   [ADR 0008](adr/0008-runner-and-sandbox.md). What is enforced is that no other workload can get it.
+   [ADR 0008](adr/0008-runner-and-sandbox.md). One could work with an API key, and is not built: see
+   [ADR 0011](adr/0011-claude-api-key-opt-in.md). What is enforced is that no other workload can get
+   it. For a key, use a Console workspace of its own with a spend limit, and the egress proxy.
 2. **Agents reach the internet, unless the egress proxy is on.** Without it, a prompt-injected agent
    could send what it can read, the workspace, anywhere. With `egress_proxy`, it reaches the listed
    hosts only, enforced by the network; the agent's own provider is still one of them. Do not run an
@@ -97,10 +117,11 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
    console, an operator acts under their configured name, and anyone holding their token is them.
 6. **Tests with network access** can reach anything the bridge routes to, including your LAN, if you
    set `network: egress`. They still have no credentials.
-7. **Restricted mode is only partly verified.** One real run, on CLI 2.1.310 on macOS rather than the
-   agent image, confirmed the flags are accepted, that only the allowed tools are offered, and the
-   stream format. Whether it stops `Read` reaching the login files, and session resume across
-   containers, are untested. Check both with a throwaway login, per [claude.md](claude.md).
+7. **Restricted mode is only partly verified.** Offline, in the agent image with CLI 2.1.316, a fake
+   API and canary credentials, it refused file tools every path we tried outside the workspace, the
+   configuration volume and `/proc/*/environ` included, and ignored hostile project settings
+   ([ADR 0011](adr/0011-claude-api-key-opt-in.md)). That is not proof for every path, tool or later
+   version. Session resume across containers with a real login is untested.
 8. **Named volumes have no size limit.** A hostile repository could fill the disk.
 9. **A compromised orchestrator controls its Docker engine.** The proxy filters API paths, not what
    a created container asks for, so it could start a privileged container or mount host paths. Run
@@ -108,3 +129,6 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
    Kubernetes, the orchestrator's role is confined to the workloads namespace, and the namespace's
    `restricted` Pod Security admission refuses privileged pods whoever asks
    ([kubernetes.md](kubernetes.md)).
+10. **An external provider is not sandboxed.** It runs as the orchestrator's user, and can read that
+   user's files, such as the database and key files. Install only programs you trust, or run them
+   through a sandboxing wrapper ([external-providers.md](external-providers.md)).

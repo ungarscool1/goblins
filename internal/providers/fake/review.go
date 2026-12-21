@@ -170,6 +170,11 @@ func (s *SCM) ReplyToThread(_ context.Context, repo core.RepoRef, number, thread
 	k := repo.Slug + "#" + number
 	found := slices.ContainsFunc(s.W.threads[k],
 		func(t core.ReviewThread) bool { return t.ThreadID == threadID })
+	for i, r := range s.W.reviews[k] {
+		for j := range r.Comments {
+			found = found || threadID == fmt.Sprintf("%d-%d", i, j)
+		}
+	}
 	if !found {
 		return core.Errorf(core.KindNotFound, "fake.reply", "thread %s not found", threadID)
 	}

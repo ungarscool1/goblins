@@ -172,6 +172,8 @@ type Policy struct {
 	// AllowSkippedReview lets a project without a reviewer go on without independent review.
 	AllowSkippedReview bool     `yaml:"allow_skipped_review,omitempty"`
 	Approval           Approval `yaml:"approval,omitempty"`
+	// PullRequestCommands is what people may ask for on pull requests somebody else wrote.
+	PullRequestCommands PullRequestCommands `yaml:"pull_request_commands,omitempty"`
 }
 
 // WorkspaceConfig configures Git workspaces.
@@ -438,6 +440,7 @@ func (c *Config) Validate(known TypeChecker) error {
 		}
 		p.Policy.Approval.validate(path, p.Policy.IntakeLabel, add)
 		p.Communication.validate(path, add)
+		p.Policy.PullRequestCommands.validate(path, p, add)
 		if s := p.Policy.CommitStyle; s != "" && s != "conventional" && s != "plain" {
 			add("%s.policy.commit_style: must be conventional or plain", path)
 		}
@@ -556,7 +559,7 @@ func redactMap(m map[string]any) map[string]any {
 	for k, v := range m {
 		switch {
 		case secretRefRE.MatchString(k):
-			out[k] = v // a reference, not the secret itself
+			out[k] = secretRef(k, v)
 		case observability.IsSensitiveKey(k):
 			switch v.(type) {
 			case map[string]any:

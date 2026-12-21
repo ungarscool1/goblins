@@ -181,6 +181,8 @@ type PullRequest struct {
 	// FetchRef is where Git finds the head, when it lives somewhere other than a branch
 	// of this repository, as for a pull request from a fork.
 	FetchRef string `json:"fetch_ref,omitempty"`
+	// HeadRepo is the repository holding the head branch. Empty means the SCM cannot say.
+	HeadRepo string `json:"head_repo,omitempty"`
 }
 
 // ReviewVerdict is the outcome of a review.

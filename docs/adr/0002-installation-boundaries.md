@@ -13,7 +13,8 @@ authentication is local to the installation that performed the login.
 **Assumptions stated explicitly.**
 
 - Agent CLIs authenticate through a subscription login made by a person on that
-  installation. Goblins never requires, reads or falls back to model API keys.
+  installation. Goblins never requires a model API key or falls back to one, and reads one only for an
+  agent whose configuration opts in ([ADR 0011](0011-claude-api-key-opt-in.md)).
 - Re-authentication can require a person. Goblins pauses the task and asks; it
   cannot perform an unattended login.
 - Usage is not unlimited. Quota exhaustion pauses work and never triggers paid

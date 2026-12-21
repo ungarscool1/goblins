@@ -20,6 +20,7 @@ integration:
 
 lint:
 	go vet ./...
+	cd examples/external-provider && go vet ./...
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION) run ./...
 
 fmt:
@@ -33,6 +34,11 @@ image:
 
 mock: build
 	./bin/goblins serve --mock
+
+.PHONY: provider-test
+provider-test:
+	cd examples/external-provider && go mod tidy -diff && go build -o /dev/null .
+	go test -race -count=1 ./sdk/... ./internal/providers/external/...
 
 .PHONY: helm-test
 helm-test:

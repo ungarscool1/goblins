@@ -88,6 +88,8 @@ type ProviderInfo struct {
 	Name            string // configured instance name
 	ContractVersion int
 	Capabilities    []Capability
+	// Billing is who pays for an agent's runs. Only agents have one.
+	Billing Billing
 }
 
 // Provider is implemented by every adapter.
