@@ -87,6 +87,18 @@ docker compose --profile codex run --rm -it codex-login
 Run the one for the agent that needs it. Work retries on its own after the pause, and `/goblins resume`
 retries right away.
 
+## An API key was refused, or its credit ran out
+
+Only for agents with `billing: api`. Tasks pause with "the agent's API key was refused", or with "agent
+usage limit reached" when the credit or spending limit is used up. Nothing falls back to a subscription.
+
+- **Refused:** check the key in the Console. To replace it, change the file or variable and restart Goblins,
+  then run `goblins doctor`.
+- **Out of credit:** add credit, or raise the workspace's limit. No restart is needed.
+- **Leaked:** revoke it in the Console first, then replace it. Look at the workspace's usage there.
+
+Work retries on its own after the pause, and `/goblins resume` retries right away.
+
 ## Limit usage
 
 - `max_concurrent` on an agent caps how many runs its account has at once.
@@ -158,10 +170,11 @@ services:
 | `goblins_agent_runs_total{agent,role,model}` | Agent runs, including review, description and a fallback model's run |
 | `goblins_agent_tokens_total{agent,role,model,direction}` | Tokens the CLI reported, as `input` or `output`. Input includes cache reads and writes |
 | `goblins_agent_turns_total{agent,role,model}` | Turns the CLI reported |
+| `goblins_agent_estimated_cost_usd_total{agent,role,model}` | For agents with `billing: api`, what the CLI estimates runs cost. The bill can differ |
 
 `agent` is the agent's name in `goblins.yaml`, and `model` is the stage's model, or `default`.
 Describing a pull request counts under the `reviewer` role, as it runs with a reviewer's tools.
-Token counts are only what a CLI reports, nothing is estimated, so they say how much was used, not
+Token counts are only what a CLI reports, so they say how much was used, not
 how much of a subscription is left.
 
 Counters start over with each process. Set `scheduler.transcript_retention` to remove transcripts

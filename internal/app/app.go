@@ -221,7 +221,11 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options
 				return nil, err
 			}
 		}
+		if err := checkReviewerBilling(pc, sys.Agents); err != nil {
+			return nil, err
+		}
 		policy := policyFor(pc)
+		policy.APIBilledKeys = apiBilledKeys(sys.Agents)
 		policy.DesignStyle = designStyle(pc.Communication, pr.Tracker.Info())
 		pr.MinInput, pr.MinApprove = policy.MinInputPermission, policy.MinApprovePermission
 		pr.TrustedReviewBots = policy.TrustedReviewBots
@@ -239,6 +243,10 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options
 		if err := checkAgentBoundary(pc, pr.Tracker); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := checkAgentBilling(sys.Agents); err != nil {
+		return nil, err
 	}
 
 	sys.Inbox = scheduler.NewInbox(store, log, routes)
@@ -339,6 +347,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) er
 		log.Warn("configuration warning", "detail", w)
 	}
 
+	logBilling(log, sys.Agents)
+
 	srv := api.NewServer(log, Version, []api.Check{
 		{Name: "data_dir", Run: func(context.Context) error { return checkDataDir(cfg.Installation.DataDir) }},
 		{Name: "storage", Run: store.Ping},
@@ -362,7 +372,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) er
 		_ = ln.Close()
 		return err
 	}
-	if err := serveConsole(loopCtx, cfg, store, log, &wg); err != nil {
+	if err := serveConsole(loopCtx, cfg, sys, store, log, &wg); err != nil {
 		_ = ln.Close()
 		stopLoop()
 		wg.Wait()
@@ -499,7 +509,7 @@ func Doctor(ctx context.Context, sys *System, out func(format string, args ...an
 				problems = append(problems, fmt.Errorf("agent %s: %s", role.Agent.Info().Name, core.UserMessage(err)))
 				continue
 			}
-			out("agent %s: %s %s\n", role.Agent.Info().Name, st.State, st.Detail)
+			out("agent %s\n", authLine(role.Agent.Info(), st))
 			if st.State != core.AuthOK {
 				problems = append(problems, fmt.Errorf("agent %s: %s", role.Agent.Info().Name, st.Detail))
 			}
@@ -512,7 +522,7 @@ func Doctor(ctx context.Context, sys *System, out func(format string, args ...an
 					out("reviewer %s: unavailable, review falls back: %s\n",
 						a.Stage.Agent.Info().Name, core.UserMessage(err))
 				} else {
-					out("reviewer %s: %s %s\n", a.Stage.Agent.Info().Name, st.State, st.Detail)
+					out("reviewer %s\n", authLine(a.Stage.Agent.Info(), st))
 				}
 			}
 		}

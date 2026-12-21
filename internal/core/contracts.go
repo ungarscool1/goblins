@@ -170,6 +170,9 @@ type AgentResult struct {
 	SessionID string
 	Output    string
 	Usage     AgentUsage
+	// EstimatedCostUSD is what the CLI thinks a run billed per token cost, from its own price
+	// list. It can differ from the bill, so it is only ever shown as an estimate.
+	EstimatedCostUSD float64
 }
 
 // AgentUsage is what a run reported using. It is zero when the CLI does not say, and is never

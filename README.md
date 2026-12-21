@@ -6,7 +6,7 @@ ticket, obtains explicit design approval, then runs subscription-authenticated
 coding agents in isolated workspaces and opens draft pull requests.
 
 The roadmap lives in [issue #1](https://github.com/ungarscool1/goblins/issues/1).
-Goblins never requires a model API key.
+Goblins never requires a model API key, and uses one only for an agent that opts in.
 
 ## Status
 

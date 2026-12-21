@@ -556,7 +556,7 @@ func redactMap(m map[string]any) map[string]any {
 	for k, v := range m {
 		switch {
 		case secretRefRE.MatchString(k):
-			out[k] = v // a reference, not the secret itself
+			out[k] = secretRef(k, v)
 		case observability.IsSensitiveKey(k):
 			switch v.(type) {
 			case map[string]any:

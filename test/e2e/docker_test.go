@@ -58,6 +58,20 @@ func dockerHost() string {
 // TestIssueToDraftPullRequestInContainers runs the MVP scenario with real containers. Every
 // workload is confined as in production: non-root, no capabilities, read-only root.
 func TestIssueToDraftPullRequestInContainers(t *testing.T) {
+	issueToDraftInContainers(t, "config_volume: %s",
+		"ENV API_KEY=[] AUTH_TOKEN=[] GITPW=[]")
+}
+
+// The same scenario, billed to an API key.
+func TestAPIKeyIssueToDraftPullRequestInContainers(t *testing.T) {
+	t.Setenv("E2E_API_KEY", apiTestKey)
+	issueToDraftInContainers(t, "billing: api, api_key_env: E2E_API_KEY, session_volume: %s",
+		"ENV API_KEY=["+apiTestKey+"] AUTH_TOKEN=[] GITPW=[]")
+}
+
+// issueToDraftInContainers takes the agent's options, which name its volume, and the
+// environment every agent container must have seen.
+func issueToDraftInContainers(t *testing.T, agentOptions, wantEnv string) {
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
 	network := "goblins-e2e-workers-" + stamp
 	base, err := docker.New("docker", docker.Options{Host: dockerHost(), PullMissing: false, Network: network})
@@ -127,7 +141,7 @@ scms:
 event_sources:
   forge: {type: github, options: {webhook_secret_env: E2E_WEBHOOK_SECRET, repositories: [%[5]s]}}
 agents:
-  claude: {type: claude-cli, options: {image: %[6]s, config_volume: %[7]s}}
+  claude: {type: claude-cli, options: {image: %[6]s, %[7]s}}
 runtimes:
   engine: {type: docker-e2e}
 validations:
@@ -149,7 +163,7 @@ projects:
     stages:
       planner: {agent: claude, runtime: engine}
       implementer: {agent: claude, runtime: engine}
-`, installation, root, keyFile, srv.URL, repo, e2eImage, agentVol)
+`, installation, root, keyFile, srv.URL, repo, e2eImage, fmt.Sprintf(agentOptions, agentVol))
 
 	reg := providers.NewRegistry()
 	gh.Register(reg)
@@ -232,7 +246,7 @@ projects:
 		t.Fatalf("pull requests = %+v", prs)
 	}
 	inv := run(agentVol, "cat /scratch/invocations")
-	for _, wantStr := range []string{"WHO uid=10001 socket=no", "ENV API_KEY=[] AUTH_TOKEN=[] GITPW=[]", "--restricted"} {
+	for _, wantStr := range []string{"WHO uid=10001 socket=no", wantEnv, "--restricted"} {
 		if !strings.Contains(inv, wantStr) {
 			t.Errorf("agent workload lacks %q:\n%s", wantStr, inv)
 		}
