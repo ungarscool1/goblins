@@ -17,8 +17,8 @@ const (
 	labelService  = "goblins.service"
 )
 
-// servicesNetwork is the private network a workload shares with its services. It is internal:
-// nothing on it reaches anything else.
+// servicesNetwork is the private network a workload shares with its services. See ensureInternal
+// for what keeps it from reaching anything else.
 func servicesNetwork(workload string) string { return workload + "-services" }
 
 func serviceContainer(workload, service string) string { return workload + "-svc-" + service }
@@ -79,12 +79,9 @@ func (r *Runtime) startServices(ctx context.Context, spec core.WorkloadSpec) err
 	if len(spec.Services) == 0 {
 		return nil
 	}
-	_, err := r.call(ctx, http.MethodPost, "/networks/create", map[string]any{
-		"Name": servicesNetwork(spec.Name), "Driver": "bridge", "Internal": true,
-		"CheckDuplicate": true,
-		"Labels":         map[string]string{"goblins.managed": "true", labelWorkload: spec.Name}},
-		nil)
-	if err != nil && !core.IsKind(err, core.KindConflict) {
+	err := r.ensureInternal(ctx, servicesNetwork(spec.Name),
+		map[string]string{labelWorkload: spec.Name})
+	if err != nil {
 		return err
 	}
 	for _, s := range spec.Services {

@@ -116,6 +116,11 @@ networks:
     # Internal: no route out but the proxy. It must match egress_network in goblins.yaml.
     name: ${GOBLINS_EGRESS_NETWORK:-goblins-personal-egress}
     internal: true
+    driver_opts:
+      # Without this, the network reaches services listening on the host. It needs Docker
+      # Engine 28; on 27, set the variable to nat. See docs/docker-runtime.md.
+      com.docker.network.bridge.gateway_mode_ipv4: ${GOBLINS_EGRESS_GATEWAY_MODE:-isolated}
+      com.docker.network.bridge.gateway_mode_ipv6: ${GOBLINS_EGRESS_GATEWAY_MODE:-isolated}
 
 volumes:
   agent-config:

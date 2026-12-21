@@ -30,13 +30,7 @@ func TestEgressGoesThroughTheProxyOnly(t *testing.T) {
 	engine(t) // skips without an engine
 	stamp := strings.ReplaceAll(time.Now().Format("150405.000"), ".", "")
 	network, proxy := "goblins-test-egress-"+stamp, "goblins-test-proxy-"+stamp
-	host := os.Getenv("DOCKER_HOST")
-	if home, _ := os.UserHomeDir(); host == "" && home != "" {
-		if _, err := os.Stat(home + "/.docker/run/docker.sock"); err == nil {
-			host = "unix://" + home + "/.docker/run/docker.sock"
-		}
-	}
-	r, err := docker.New("docker", docker.Options{Host: host, PullMissing: true,
+	r, err := docker.New("docker", docker.Options{Host: engineHost(), PullMissing: true,
 		EgressProxy: "http://" + proxy + ":3128", EgressNetwork: network})
 	if err != nil {
 		t.Fatal(err)

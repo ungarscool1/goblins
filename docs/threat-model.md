@@ -44,6 +44,7 @@ GitHub, Anthropic or Docker being compromised.
 | Docker socket in a worker             | Only named volumes can be expressed                          | Go code     |
 | A sandbox gets a secret or a login    | Trust is part of every workload: sandboxes with secrets or login volumes are refused by every runtime ([ADR 0008](adr/0008-runner-and-sandbox.md)) | Go code |
 | Agent sends the workspace anywhere    | With `egress_proxy`: an internal network, and tunnels to listed hosts only, checked after resolving | Docker or Kubernetes network, proxy |
+| Agent behind the proxy, or repository code in a check with services, reaches a service on the Docker host | Internal networks leave the host without an address on their bridge, over IPv4 and IPv6. Needs Docker Engine 28 ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)) | Docker network |
 | Hooks or filters planted in the workspace | Never run where a token is: publishing reads a bundle into a fresh repository, hooks are off everywhere | Workflow of workloads, Git |
 | Deploys onto a target another task uses | Exclusive leases in the database; a failed reset keeps the target reserved for a person | Go code, database |
 | A ticket or agent adds an environment step or target | Steps, targets and their credentials come from the operator's configuration only | Go code |
@@ -118,3 +119,8 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
    Kubernetes, the orchestrator's role is confined to the workloads namespace, and the namespace's
    `restricted` Pod Security admission refuses privileged pods whoever asks
    ([kubernetes.md](kubernetes.md)).
+10. **Before Docker Engine 28, internal networks reach the host.** So does an egress network created
+    before Goblins asked for isolation, until you recreate it. Agents behind the proxy and checks with
+    services can then connect to whatever listens on all of the host's addresses. Goblins logs a
+    warning rather than refusing, so as not to stop installations that work
+    ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)).
