@@ -224,9 +224,12 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options
 		policy := policyFor(pc)
 		policy.DesignStyle = designStyle(pc.Communication, pr.Tracker.Info())
 		pr.MinInput, pr.MinApprove = policy.MinInputPermission, policy.MinApprovePermission
-		pr.TrustedReviewBots = policy.TrustedReviewBots
+		pr.TrustedReviewBots, pr.Commands = policy.TrustedReviewBots, policy.Commands
 		pr.ValidationManifest, pr.TrustedPaths = pc.Policy.ValidationManifest, pc.Policy.TrustedPaths
 		pr.PlainCommits = pc.Policy.CommitStyle == "plain"
+		if err := checkCommands(pr); err != nil {
+			return nil, err
+		}
 		sys.Projects[pc.ID] = pr
 		policies[pc.ID] = policy
 		sys.Warnings = append(sys.Warnings, preflight(pc, pr)...)

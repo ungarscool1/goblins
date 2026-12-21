@@ -38,11 +38,10 @@ func (p *Pipeline) reconcile(ctx context.Context, jc scheduler.JobContext) (any,
 	if !pull.Open {
 		return res, nil
 	}
-	perms := permissionCache{p: pr, src: pr.Reviewers, known: map[string]core.Permission{},
-		ref: core.IssueRef{Container: pr.Repo.Slug, ExternalID: number}}
-	if perms.src == nil {
-		perms.src, perms.ref = pr.Tracker, issueRef(jc.Task)
+	if jc.Task.Foreign() {
+		return p.lookAtForeign(ctx, jc, pr, res)
 	}
+	perms := pr.permissions(jc.Task)
 	if res.Reviews, err = p.reviewsWithPermission(ctx, pr, number, &perms); err != nil {
 		return nil, err
 	}
@@ -51,7 +50,7 @@ func (p *Pipeline) reconcile(ctx context.Context, jc scheduler.JobContext) (any,
 		return nil, err
 	}
 	head := pull.HeadSHA
-	if res.Findings, err = threadFindings(ctx, threads, head, &perms); err != nil {
+	if res.Findings, err = threadFindings(ctx, threads, head, &perms, false); err != nil {
 		return nil, err
 	}
 	reviewFs, err := reviewFindings(ctx, res.Reviews, threads, head, &perms)
@@ -106,6 +105,18 @@ func (pr *Project) Permission(ctx context.Context, s core.Subject,
 	return pr.Tracker.ActorPermission(ctx, ref, a)
 }
 
+// permissions looks up people on a task's pull request, each once.
+func (pr *Project) permissions(task core.Task) permissionCache {
+	c := permissionCache{p: pr, src: pr.Reviewers, known: map[string]core.Permission{}}
+	if task.PullRequest != nil {
+		c.ref = core.IssueRef{Container: pr.Repo.Slug, ExternalID: task.PullRequest.Number}
+	}
+	if c.src == nil {
+		c.src, c.ref = pr.Tracker, issueRef(task)
+	}
+	return c
+}
+
 type permissionCache struct {
 	p     *Project
 	src   core.PermissionSource
@@ -158,9 +169,11 @@ func (p *Pipeline) reviewsWithPermission(ctx context.Context, pr *Project, numbe
 
 // threadFindings turns threads into findings: one per thread, whatever is said in it, carrying
 // its discussion. Withheld people's remarks are not part of the discussion. A thread about
-// lines the head no longer has is stale, and says so instead of disappearing.
+// lines the head no longer has is stale, and says so instead of disappearing. With own, threads
+// this integration started count too: on somebody else's pull request, its review's findings
+// are as much to be corrected as anyone's.
 func threadFindings(ctx context.Context, threads []core.ReviewThread, head string,
-	perms *permissionCache) ([]core.ReviewFinding, error) {
+	perms *permissionCache, own bool) ([]core.ReviewFinding, error) {
 	var out []core.ReviewFinding
 	index := map[string]int{}
 	for _, t := range threads {
@@ -172,7 +185,7 @@ func threadFindings(ctx context.Context, threads []core.ReviewThread, head strin
 			continue
 		}
 		i, seen := index[t.ThreadID]
-		if !seen && t.Own {
+		if !seen && t.Own && !own {
 			continue // a thread this integration started belongs to its review, not to this
 		}
 		if !seen {
@@ -196,7 +209,7 @@ func threadFindings(ctx context.Context, threads []core.ReviewThread, head strin
 func threadFinding(t core.ReviewThread, head string) core.ReviewFinding {
 	f := core.ReviewFinding{ID: "thread:" + t.ThreadID, ThreadID: t.ThreadID, Author: t.Author,
 		Path: t.Path,
-		Line: t.Line, Severity: core.ReviewHigh, Confidence: core.ConfidenceHigh,
+		Line: t.Line, Severity: severityOf(t), Confidence: core.ConfidenceHigh,
 		Body: capText(t.Body, maxFindingBytes), HeadSHA: t.CommitSHA, Provenance: t.Author.Login,
 		Status: core.FindingOpen}
 	if t.Outdated && t.CommitSHA != head {
@@ -258,7 +271,9 @@ func conversationFindings(ctx context.Context, comments []core.Comment, head str
 		if err != nil {
 			return nil, err
 		}
-		if c.Own || !ok || c.Author.Type != core.ActorHuman || strings.HasPrefix(strings.TrimSpace(c.Body), "/") {
+		if c.Own || !ok || c.Author.Type != core.ActorHuman ||
+			strings.HasPrefix(strings.TrimSpace(c.Body), "/") ||
+			perms.p.Commands.Parse(c.Body) != "" {
 			continue
 		}
 		out = append(out, core.ReviewFinding{ID: "comment:" + c.ID, Author: c.Author,
@@ -298,6 +313,9 @@ func (p *Pipeline) syncWorkspace(ctx context.Context, jc scheduler.JobContext, p
 	sha string) error {
 	if jc.Task.PullRequest == nil || sha == "" {
 		return nil
+	}
+	if jc.Task.Foreign() {
+		return p.holdsCorrection(ctx, jc, pr, sha)
 	}
 	runtime, image, volume := pr.Implementer.Runtime, gitImage(pr), p.volume(jc.Task, "impl")
 	st, _, err := runStep(ctx, runtime, workspace.InspectSpec(workloadName(jc, "sync-inspect"),
