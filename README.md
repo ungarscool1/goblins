@@ -6,7 +6,7 @@ ticket, obtains explicit design approval, then runs subscription-authenticated
 coding agents in isolated workspaces and opens draft pull requests.
 
 The roadmap lives in [issue #1](https://github.com/ungarscool1/goblins/issues/1).
-Goblins never requires a model API key.
+Goblins never requires a model API key, and uses one only for an agent that opts in.
 
 ## Status
 
@@ -115,6 +115,7 @@ or if an adapter imports the workflow engine or storage.
 | [Architecture](docs/architecture.md)      | Components, rules, how it is tested    |
 | [Threat model](docs/threat-model.md)      | Controls and known gaps                |
 | [Workflow](docs/workflow.md)              | States, invariants, commands           |
+| [Pull request commands](docs/pull-request-commands.md) | Asking for a review or a fix on someone's pull request |
 | [Console](docs/console.md)                | Watching and operating tasks on the web |
 | [Providers](docs/providers.md)            | Contracts and how to add an adapter    |
 | [External providers](docs/external-providers.md) | Providers as separate programs, and their protocol |

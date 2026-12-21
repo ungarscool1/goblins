@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -134,25 +133,9 @@ func decideNew(ev core.Event, f Facts, p Policy) Decision {
 		d.IsNew = true
 		return d
 	case core.EventPROpened, core.EventPRReopened:
-		if !p.ReviewPullRequests || ev.PullRequest == nil {
-			return Decision{Ignored: "review-only workflow not enabled"}
-		}
-		if f.ActorPermission < p.MinInputPermission {
-			return Decision{Ignored: "actor may not start work"}
-		}
-		t := cloneTask(core.Task{
-			ID: TaskID(ev.Project, ev.Subject), Project: ev.Project, Kind: core.TaskReviewOnly, Subject: ev.Subject,
-			State: core.StateDiscovered, Title: ev.PullRequest.Title, PullRequest: ev.PullRequest, HeadSHA: ev.PullRequest.HeadSHA, CreatedAt: f.Now,
-		})
-		m := &machine{t: t, from: core.StateDiscovered, ev: ev, f: f, p: p}
-		m.enqueueMain(JobReview, ReviewPayload{SHA: ev.PullRequest.HeadSHA},
-			cmp.Or(p.ReviewerLimitKey, p.ImplementerLimitKey), 3)
-		m.moveTo(core.StateReviewing, "pull request accepted for review")
-		d := m.decision()
-		d.IsNew = true
-		return d
+		return decidePullRequest(ev, f, p)
 	}
-	return Decision{Ignored: "event does not start work"}
+	return decideCommand(ev, f, p)
 }
 
 type machine struct {
@@ -326,7 +309,7 @@ func (m *machine) resume(reason string) {
 		m.jobs = append(m.jobs, d)
 	case to == core.StateInvestigating:
 		m.enqueuePlan(reason)
-	case to == core.StateAwaitingReview:
+	case to == core.StateAwaitingReview, m.looksAgain():
 		m.enqueueReconcile()
 	case to.IsWaiting():
 		// Idle by nature: the next step is a person's.
@@ -342,6 +325,9 @@ func (m *machine) onComment() {
 	c := m.ev.Comment
 	if c == nil || !isHuman(c.Author, m.p) {
 		m.ignore("comment by automation")
+		return
+	}
+	if m.onCommand() {
 		return
 	}
 	line := firstLine(c.Body)
