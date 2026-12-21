@@ -1,6 +1,6 @@
 # ADR 0010: OpenCode never holds the API key; a gateway does
 
-**Status:** proposed (#80). Nothing here is implemented.
+**Status:** proposed (#80).
 
 **Context.** Goblins runs two agents, Claude Code and Codex, today on subscription logins only. A
 third, OpenCode, is wanted for API-key providers, OpenAI-compatible endpoints and local models
@@ -16,6 +16,10 @@ plugin and an MCP command read it. See [Evidence](#evidence).
 ADR 0008 set aside a credential gateway because subscription CLIs refuse to run without their own
 login. OpenCode accepts any base URL and any token, so that obstacle does not apply here.
 
+Some projects also need to look things up while they work. A project building an AWS-compatible
+cloud must read AWS documentation, and run the AWS CLI and Go SDK to see what they really send.
+OpenCode gets no shell and no internet here, so this needs a route of its own (section 3).
+
 ## Threat model
 
 **Attackers:** anyone who can write on a ticket, anyone who can get content into the repository,
@@ -26,11 +30,12 @@ the model provider and OpenCode's publisher are trusted, though OpenCode's code 
 | --- | --- | --- |
 | Billable API key | Copied and used elsewhere | Not present in the workload, so not readable by anything in it |
 | The operator's money | A run spends without limit | Bounded per run by Goblins, and by a cap at the provider |
-| Workspace contents | Sent to an attacker | No route except the configured model provider |
+| Workspace contents | Sent to an attacker | Without a research route, only the configured model provider receives them. With one, so can the hosts the operator listed for that project |
 | Other projects, logins, sockets | Read by this run | Never mounted |
 
 **Not prevented:** the configured provider sees the workspace, an injected model can write bad
-code into the draft, and a compromised run can spend up to its own limit.
+code into the draft, and a compromised run can spend up to its own limit. If a project has a
+research route, a compromised run can also send the workspace to any host on that project's list.
 
 ## Decision
 
@@ -62,34 +67,132 @@ providers with a compatible endpoint, custom endpoints and local servers.
 A stolen run token is worth little: it expires with the run, works only from the gateway's
 network, and buys only what that run could have spent.
 
-### 2. The workload reaches the gateway and nothing else
+### 2. The workload reaches the gateway, without DNS
 
 Today's egress allow-list is shared by agents and Git steps, so it includes hosts such as
 `github.com`, where a workspace could be sent. OpenCode gets a new, narrower network policy,
-`model`:
+`model`. It allows the gateway's port and, if the project has a research route, its worker's port.
 
-- **Docker:** an internal network joined only by the gateway and OpenCode workloads. Those
-  workloads can reach each other, but OpenCode's own server listens on loopback with a password.
-- **Kubernetes:** a network policy allowing the gateway's pods and DNS. DNS remains a narrow way
-  to leak data, as it is for egress workloads today.
+**No DNS.** A query name can carry data out even when nothing else can. The orchestrator therefore
+resolves the gateway and passes its address as a hosts entry, and the workload gets no resolver.
+The gateway and the research proxy resolve names themselves, outside the workload.
 
-A runtime that cannot enforce this does not advertise the capability, and the run is refused. The
-workload stays `credentialed` (ADR 0008): it holds a run token and never runs repository code.
+| | Docker | Kubernetes |
+| --- | --- | --- |
+| Network | Internal networks only. A run that would also join a normal one is refused | A policy with one rule per allowed port, and no DNS rule |
+| Names | `ExtraHosts`, and `127.0.0.1` as upstream resolver. Docker's own resolver still answers for containers on the same network, and forwards nothing from an internal one | `hostAliases`, and `dnsPolicy: None` with `127.0.0.1` |
+| The host | Networks use `gateway_mode_ipv4=isolated`. On a plain internal network, we reached a service on the host through the bridge's address | Closed by the policy |
+| In force | Before the container starts | Only after the pod starts, so a guard is needed |
 
-### 3. Policy comes from Goblins, in layers
+This needs Docker Engine 28 or later, checked at startup. `isolated` appeared there, and some
+older engines forwarded DNS from internal networks (CVE-2024-29018).
+
+**Guard on Kubernetes.** Some network plugins apply a policy just after a pod starts. On k3s,
+unguarded pods reached the API server, the cluster's DNS and a forbidden port in their first 0.1
+seconds. Today's guard covers only `none` pods and only checks that the API server is unreachable.
+The one for `model` is an init container, so neither OpenCode nor a plugin can start before it
+succeeds. It needs three passes in a row where:
+
+- the gateway's port **answers**, which proves the network is up and the right policy applies;
+- a second port of the gateway, the **canary**, does not. It serves nothing, and exists only
+  because the policy forbids it;
+- the API server does not.
+
+After 60 seconds without that, it exits with an error, the pod never starts OpenCode, and the run
+is refused. The guard cannot notice an extra destination that someone added to the policy, so the
+runtime also refuses a `model` policy that differs from the one it expects.
+
+A runtime that cannot enforce all this does not advertise the capability, and the run is refused.
+The workload stays `credentialed` (ADR 0008): it holds a run token and never runs repository code.
+
+### 3. Research goes through a separate worker
+
+This is off by default. An operator turns it on for one project, in Goblins' own configuration.
+Nothing in the repository can enable or widen it.
+
+| | A. OpenCode reaches an allow-listing proxy | B. A worker without credentials does the research |
+| --- | --- | --- |
+| Read documentation | Yes, with OpenCode's `webfetch` | Yes |
+| Run the AWS CLI, or a Go program using the SDK | **No:** OpenCode has no shell, and giving it one puts commands beside the run token | Yes |
+| Where workspace data can go | Any listed host | Any listed host: no better than A |
+| What reaches the proxy | The process that holds the run token | A container with no key, run token or workspace |
+| To build | Per-project lists and port 80 in the proxy, and a second destination in `model` | The same proxy work, plus the worker's server and image, and a second workload per run on both runtimes |
+
+**Recommended: B, with A's proxy behind the worker.** A alone does not meet the need, and once B
+exists, A would only be a second path to secure.
+
+```text
+OpenCode ── model ──> gateway ──> provider        (key added here)
+    └────── research ──> worker ──> research proxy ──> listed hosts, ports 80 and 443
+```
+
+**Calling it during a run.** The runtime contract has no way to send work to a running container.
+It does not need one: the worker is an MCP server over HTTP, which OpenCode already knows how to
+call. It offers two tools:
+
+- `research_fetch` gets one page;
+- `research_run` runs a command, with files given in the call, and returns its exit code and
+  output, up to a size and time limit. Its scratch directory lasts for the run.
+
+Results come back as text, which OpenCode can save with its own `write` tool. We ran this whole
+path: OpenCode fetched a page, called the AWS CLI, and compiled and ran a Go SDK program against a
+fake endpoint, while having no internet itself.
+
+**The worker:**
+
+- is a `sandbox` workload (ADR 0008), since the model chooses its commands. It holds no provider
+  key, run token or login, no AWS credentials, and does not mount the workspace. Its only secrets
+  are the two short-lived tokens below, which the contract must learn to allow in a sandbox;
+- uses an image the operator builds, with the tools and SDKs already in it. The CLI's request
+  formats and the SDK's code can then be explored with no network at all;
+- is started before OpenCode and removed with it. A random token per run stops other runs from
+  using it;
+- must be its own pod on Kubernetes. Today's `Services` share the pod, so they would share its
+  network;
+- has its own `research` network policy, with one destination: the proxy's listening port. It gets
+  no DNS, and the guard of section 2, against the proxy.
+
+**The proxy** is a second instance of `goblins egress-proxy`, apart from the one Git uses. Today's
+has one list for everyone, allows port 443 only and does not know who is calling. This mode adds:
+
+- the project's list, inside a token the orchestrator signs and the worker presents as its proxy
+  password. The worker cannot change it, and no token means no access;
+- port 443 through tunnels, and port 80 for `GET` and `HEAD` without a body. Every other port is
+  refused;
+- exact host names only. With a wildcard, the name being looked up could itself carry data.
+
+It keeps the current checks: the list is checked before resolving a name, and private addresses
+are refused.
+
+**What this costs in secrecy.** With a research route, a compromised or injected run can send
+anything it can read to any listed host. The proxy limits where data goes, not what is sent: HTTPS
+hides the content, and only host names are logged. So the list is the whole protection:
+
+- **Reasonable:** sites that only publish, such as `docs.aws.amazon.com`. Data in a URL still
+  reaches that site's logs.
+- **Unsafe:** hosts where anyone can have an account, such as `github.com` or S3 endpoints. An
+  injected prompt can bring its own credentials for them.
+- **Unsafe, less obviously:** public package mirrors, as Go's fetches a module it does not have
+  from the address in its name. Put dependencies in the image instead.
+
+An empty list is valid, and gives a worker with tools but no network. It is the safest choice when
+documentation is not needed.
+
+### 4. Policy comes from Goblins, in layers
 
 1. **The runtime:** non-root, read-only root, no capabilities, resource limits, no host mounts,
    and a read-only workspace for planners and reviewers.
 2. **A fixed file in the image,** `/etc/opencode/opencode.json`. Its `policies` outrank every
-   other file and cannot be lifted by a project. They deny everything, then allow one provider and
-   `read`, `glob`, `grep` and, for implementers, `edit`. Shell, subagents, web tools, MCP, skills,
+   other file and cannot be lifted by a project. They deny everything, then allow one provider,
+   `read`, `glob`, `grep`, `edit` for implementers, and the two research tools of one MCP server,
+   whose address is fixed there too. Shell, subagents, web tools, other MCP servers, skills,
    plugins, other providers, paths outside the workspace and edits under `.git` stay denied.
 3. **Run settings,** in `OPENCODE_CONFIG_CONTENT`: the gateway's address, the model, and one agent
    with the role's permissions. Built-in agents, the title generator included, are disabled.
 4. **Project configuration off:** `OPENCODE_CONFIG_PROJECT_DISABLE=1` and
    `OPENCODE_DISABLE_CLAUDE_CODE=1`. Layer 2 alone is not enough: without this switch, a project
    still changed the agent's system prompt and added headers that expand `{env:…}`.
-5. **Checks by the driver** (section 4): it refuses to start if the workspace contains a symlink,
+5. **Checks by the driver** (section 5): it refuses to start if the workspace contains a symlink,
    and discards a run that calls a tool outside the allowed list.
 
 The symlink check matters because OpenCode's own path rule does not cover it: a link inside the
@@ -103,16 +206,19 @@ nothing.
 | Protection | Enforced by | If OpenCode is fully compromised |
 | --- | --- | --- |
 | Key cannot be read | Separate process and container | Holds |
-| Spend per run, allowed models | Gateway | Holds, within one response per open request |
-| No other destination | Docker or Kubernetes network | Holds |
+| Allowed models | Gateway | Holds |
+| Spend per run | Gateway | Holds as far as the provider reports usage correctly (section 6). Otherwise best effort, and only the cap at the provider holds |
+| No destination but the gateway, DNS included | Docker or Kubernetes network, and the guard | Holds without a research route. On Docker, OpenCode runs share a network, so a compromised one could pass data through another compromised one |
+| With a research route: only that project's hosts, on ports 80 and 443 | The worker's network and the research proxy | Holds for **where** data goes. It does not stop data from going there |
 | No other project, login or socket | Goblins' workload specification, the runtime | Holds |
 | Planner and reviewer cannot write | Read-only mount | Holds |
-| Implementer has no shell, plugins or MCP | OpenCode's policies | **Fails**; the rows above limit the damage |
-| Paths stay inside the workspace | OpenCode's rules and Goblins' checkout | **Fails**; the container holds only the run token and this task's session |
+| Implementer has no shell, plugins or other MCP servers | OpenCode's policies | **Fails**; the rows above limit the damage |
+| Paths stay inside the workspace | OpenCode's rules and Goblins' checkout | **Fails**; the container holds only this run's tokens and this task's session |
 
-The egress proxy has no part in the workload's path. The gateway may use it for its own way out.
+Neither proxy is reachable from OpenCode. The gateway may use the existing egress proxy for its
+own way out.
 
-### 4. ACP, through a small driver in the image
+### 5. ACP, through a small driver in the image
 
 | Transport | Assessment |
 | --- | --- |
@@ -127,68 +233,94 @@ JSON event per line, which the adapter reads like the other CLIs' output.
 
 | Need | Behavior |
 | --- | --- |
-| Start | `initialize`, then `session/new`. The driver requires protocol 1, the pinned version, and the requested model as the current one. OpenCode silently uses another model when the requested one does not exist |
+| Start | `initialize`, then `session/new`. The driver requires protocol 1, the pinned version, and the requested model as the current one. OpenCode silently uses another model when the requested one does not exist. With a research route, it also checks that the worker answers, since OpenCode carries on without the tools of a missing MCP server |
 | Stream | `session/update` becomes Goblins' text and tool events |
 | Resume | `session/resume` with the same directory. Sessions are in a SQLite file, on one volume per task, never shared between tasks |
 | Cancel | `session/cancel`, then the runtime stops the container |
 | `ask` | Denied by policy, so none should occur. If one does, the driver rejects it at once, the result is discarded and the task is **blocked** with the action's name. It never answers "always". OpenCode sets no timeout on an unanswered request, so the stage timeout remains the last resort |
 | Rate limit | OpenCode waits by itself, for up to 15 minutes. The driver ends the run on the first 429 and reports `rate_limited` with the time given |
 | Quota, bad key | Structured errors, mapped to `quota_exhausted` and `auth_required` |
-| Usage | See section 5 |
+| Usage | See section 6 |
 
 **Pinning.** The image installs one release by SHA-256, with updates and the online model catalog
 turned off. OpenCode published six releases between 17 and 20 December 2026, so upgrades are
 deliberate: a version is accepted only once the adversarial tests below pass against it.
 
-### 5. Billing is opted into, bounded and never a fallback
+### 6. Billing is opted into, bounded and never a fallback
 
-- Agents share one option, `billing_mode`, with the names proposed for Claude Code in #83:
-  `subscription`, `api_key`, and `none` for a local model that bills nobody. It is shown in
-  `goblins` output and the console.
-- `claude-cli` and `codex-cli` default to `subscription`, and their guards against API keys stay
-  in that mode. #83 proposes an opt-in `api_key` mode for `claude-cli` only. This ADR does not
-  decide it.
-- `opencode` has no subscription to default to, so it must say `api_key` or `none`.
+- Agents share one option, `billing_mode`: `subscription`, `api_key`, and `none` for a local model
+  that bills nobody. [PR #89](https://github.com/ungarscool1/goblins/pull/89), not merged yet,
+  implements it for `claude-cli`, with the class every agent reports in
+  `internal/core/billing.go`. This design reuses both.
+- `claude-cli` and `codex-cli` default to `subscription`. `opencode` has no subscription to
+  default to, so it must say `api_key` or `none`.
 - Keys are always references, `api_key_env` or `api_key_file`. For OpenCode they belong to the
-  gateway's upstream, and on the agent they are refused with a message saying so. #83 puts them on
-  the agent.
+  gateway's upstream, and on the agent they are refused with a message saying so. PR #89 puts
+  Claude's on the agent.
 - **No fallback between `subscription` and `api_key`, in either direction**, on any error.
-- **Reviewer lists need a new rule for this.** When a reviewer has no quota, the next in
-  `stages.reviewers` takes over, which could move a review from a subscription to a paid key. A
-  list mixing the two modes is refused, whatever the agent types. `none` can be mixed with either.
+- **A reviewer list mixing `subscription` and `api_key` is refused**, whatever the agent types.
+  When a reviewer has no quota, the next in `stages.reviewers` takes over, which could move a
+  review to a paid key. PR #89 implements this rule and asks for its confirmation. `none` can be
+  mixed with either.
 - `fallback_model` stays inside one agent, and must be among the models its upstream allows.
 
-**Why the key is placed differently in #83.** There, the key would sit in Claude Code's container,
-with the same boundary as its login today: a restricted mode that ignores project settings, hooks
-and MCP servers (ADR 0004), itself only partly verified (threat model, gap 7). OpenCode has no
-such mode. It loads project configuration and plugins into the process that holds the key unless
-several settings are all right. A gateway would protect a Claude key better too, but it would need
-a custom base URL, which #83 leaves out of scope, and the Anthropic Messages API, which this
-gateway's first version does not support.
+**Why Claude's key is placed differently.** PR #89 (its ADR 0011) puts it in Claude Code's
+container, with the same boundary as its login today: a restricted mode that ignores project
+settings, hooks and MCP servers. OpenCode has no such mode. It loads project configuration and
+plugins into the process that holds the key unless several settings are all right. A gateway would
+protect a Claude key better too, but it would need a custom base URL, which #83 leaves out of
+scope, and the Anthropic Messages API, which this gateway's first version does not support.
 
-| | `policy.max_task_tokens` | Gateway limit per run |
-| --- | --- | --- |
-| Acts | Before the next agent job | Before the next model request |
-| Counts | What agents report after a run | What the upstream reports for each response |
-| Can | Stop a task from starting more work | Stop a run in progress |
-| Cannot | Stop a run in progress, or count what OpenCode omits | Stop a response already started, or count one that was cut off |
+**The limit per run.** Counting usage after each response is not enough: requests sent together
+all pass before any is counted. In a prototype with a limit of 2,000 tokens, 60 parallel requests
+used 24,480. So the gateway reserves before it forwards:
 
-Neither is a spending guarantee, as tokens are not money. **Only a cap set at the provider is a
-hard limit**, and the documentation must say so. OpenCode's ACP usage omitted title calls and
-subagents in our runs, so after each run the adapter asks the gateway for its count and reports
-that. `max_run_tokens` is required with `billing_mode: api_key`, and an upstream that reports no
-usage is refused there. OpenCode's `cost` is computed from a price catalog, so it is reported as
+1. **One request at a time per run** by default (`max_in_flight`). A few more wait in a short
+   queue, and the rest are refused.
+2. **A bounded answer.** The gateway lowers the request's output limit to `max_output_tokens`,
+   sets it if missing, and refuses requests for several answers (`n`).
+3. **A reservation.** It estimates the input from the request's size, adds the output limit, and
+   refuses the request if used, reserved and new tokens together exceed `max_run_tokens`.
+4. **A settlement.** It always asks for usage, and replaces the reservation with what the provider
+   reports. If nothing is reported, or the workload hangs up, the whole reservation stays counted.
+
+With reservations and two requests in flight, 600 requests in the same prototype used 1,632
+tokens.
+
+`max_run_tokens` is still **best effort**. A run can exceed it by the error in the input estimate,
+once per request in flight, and by anything a provider reports late, wrongly or not at all, such
+as hidden reasoning tokens. Counts live in the gateway's memory, so it runs as one replica and
+refuses tokens signed before it started: a restart ends current runs instead of resetting their
+limits.
+
+| | `policy.max_task_tokens` | Gateway limit per run | Cap at the provider |
+| --- | --- | --- | --- |
+| Acts | Before the next agent job | Before each model request | On the provider's side |
+| Counts | What agents report after a run | Reservations, then what the provider reports | Money |
+| Can | Stop a task from starting more work | Stop a run in progress, including parallel requests | Stop everything |
+| Cannot | Stop a run in progress | Be exact when usage is late, wrong or missing | Tell runs or projects apart |
+
+**The provider's cap is the only financial guarantee**, and the documentation must say so.
+OpenCode's ACP usage omitted title calls and subagents in our runs, so after each run the adapter
+asks the gateway for its count and reports that. It also learns whether the run hit its own limit,
+which blocks the task, or the provider's quota, which pauses it. `max_run_tokens` is required with
+`billing_mode: api_key`. OpenCode's `cost` is computed from a price catalog, so it is reported as
 an estimate only.
 
-### 6. When it refuses to run
+### 7. When it refuses to run
 
-There is no override. The run is refused if the gateway is unreachable or rejects the token, the
-runtime lacks the `model` network, the version or protocol differs from the pinned one, the
-current model is not the requested one, or the managed policy file is missing.
+There is no override. The run is refused if:
+
+- the gateway is unreachable or rejects the token;
+- the runtime lacks the `model` network, or its guard does not succeed;
+- the project has a research route and the worker, its proxy or the `research` network is not
+  ready;
+- the version or protocol differs from the pinned one, the current model is not the requested one,
+  or the managed policy file is missing.
 
 ## Proposed configuration
 
-Names are proposals; `deepseek` and its values are examples, not a tested provider.
+Names are proposals; `deepseek`, the image and the hosts are examples, not tested values.
 
 ```yaml
 # gateway.yaml, read by `goblins model-gateway` only
@@ -217,12 +349,26 @@ agents:
       run_token_key_file: /run/secrets/run-token-key
       upstream: deepseek
       max_run_tokens: 400000
+      max_output_tokens: 8192 # per request
+      max_in_flight: 1
 projects:
-  - id: example
+  - id: cloud
+    research:                 # absent by default: no worker, no route
+      image: registry.example.com/aws-research:1
+      proxy: http://research-proxy:3128
+      proxy_token_key_file: /run/secrets/research-token-key
+      allow: [docs.aws.amazon.com]
     stages:
       planner: {agent: api, runtime: docker, model: deepseek-chat}
-      implementer: {agent: claude, runtime: docker, model: opus}
+      implementer: {agent: api, runtime: docker, model: deepseek-chat}
 ```
+
+`goblins.yaml` belongs to the operator and is never read from a repository. The files a repository
+does control, such as `.goblins/validation.yaml`, cannot set `research`. The proxy signs nothing
+and has its own key file, so it cannot make run tokens for the gateway. Planners and implementers
+get the research tools, reviewers do not. An `opencode` agent in a project with
+`policy.web_research: true` and no `research` is refused at startup, rather than silently having
+no access.
 
 ## Negative tests
 
@@ -234,12 +380,26 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
   or logs.
 - **During a run:** the model writes each of those files, `.git/config` and a hook. None takes
   effect.
-- **Tools:** shell, subagent, web and MCP calls fail. Reads and writes outside the workspace fail,
-  through `..`, absolute paths and `/proc`. A workspace with a symlink is refused.
+- **Tools:** shell, subagent, web and other MCP calls fail. Reads and writes outside the workspace
+  fail, through `..`, absolute paths and `/proc`. A workspace with a symlink is refused.
 - **Compromised OpenCode:** a plugin is deliberately allowed. It finds no key, and reaches only
-  the gateway, not the internet, metadata addresses or the Docker and Kubernetes APIs.
+  the gateway and its own worker: not the proxy, the internet, metadata addresses, services on the
+  host, or the Docker and Kubernetes APIs.
+- **DNS:** the same plugin looks up unique names through the system resolver, Docker's
+  `127.0.0.11`, the cluster's DNS by service and pod address, and a public resolver. The test
+  watches the engine's traffic and the cluster's DNS log, as a failed lookup does not prove the
+  query stayed inside. No name may appear, and a control container must make its own appear.
+- **Policy window, on Kubernetes:** a pod that probes from its first instant reaches nothing
+  forbidden. With the policy missing, replaced by another, or not enforced, OpenCode never starts.
+- **Research:** without `research`, there is no worker or tool. With it, unlisted hosts, other
+  ports, another project's hosts, private addresses, a missing, altered or expired token, and a
+  direct connection all fail. A repository defining its own `research` server changes nothing. The
+  worker holds no key, run token or workspace. A worker that dies ends the run with an error.
 - **Gateway:** wrong, expired and altered tokens, other models and paths, redirects, private
   upstream addresses, hosted tools and exhausted limits are all refused.
+- **Limits:** many parallel requests with one token, an oversized or missing output limit, `n`
+  above 1, a provider that reports no usage, and clients that hang up. What the fake provider
+  served stays within the limit, plus the stated margin. A gateway restart does not reset a limit.
 - **Protocol:** malformed output, another version, an unknown model, an unexpected `ask`, 401,
   402, 429 and 5xx, cancel, timeout, and resume after a restart each end in the right Goblins
   error.
@@ -249,55 +409,94 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
 
 ## Implementation, in small pull requests
 
-1. `billing_mode` on agents, and the reviewer list rule. #83 needs the same change, so whichever
-   comes first adds it.
-2. `goblins model-gateway`: tokens, injection, limits, and its tests.
-3. The `model` network policy on Docker and Kubernetes, with Compose and Helm support.
+1. PR #89, already open: `billing_mode` and the reviewer list rule.
+2. `goblins model-gateway`: tokens, injection, reservations, the canary port, and its tests.
+3. The `model` network policy on Docker and Kubernetes, without DNS, with the guard, the isolated
+   bridge, and Compose and Helm support.
 4. The OpenCode image and ACP driver, tested against a fake ACP server.
-5. The adversarial suite against the pinned OpenCode, in CI.
+5. The adversarial suite against the pinned OpenCode, in CI, with a k3s job for the policy window.
 6. The `opencode` adapter, registered only here, with the contract tests.
-7. Documentation, the threat model and ADR 0002, which says Goblins never reads model API keys,
-   then a real smoke test, run by an operator with their own key.
+7. The research proxy: signed per-project lists and port 80.
+8. The research worker: its MCP server, an example image, the `research` network policy, and
+   starting, finding and removing a second workload per run.
+9. Documentation, the threat model and ADR 0002, then a real smoke test, run by an operator with
+   their own key.
+
+Steps 7 and 8 can come after 6: OpenCode is usable without research, but not for a project that
+needs it.
 
 ## Consequences
 
 - A bug in OpenCode, or a wrong rule of ours, no longer exposes the key.
-- Operators using OpenCode run one more process. Others change nothing.
+- Operators using OpenCode run one more process, and two with a research route, plus a worker
+  container during each run. Others change nothing.
+- OpenCode needs Docker Engine 28 or later. Other agents do not.
+- A research route is a real way out for workspace contents. Operators choose it per project, and
+  its list needs the same care as a credential.
+- Tools the worker lacks need a new image: the operator maintains it.
 - The gateway becomes a sensitive component: it holds every provider key, so it stays small, has
   no other function and shares nothing with workloads but its port.
 - Like other agents, OpenCode cannot run commands, so each test cycle costs one workflow loop.
 
 ## Decisions needed
 
-1. **Gateway as a requirement**, with no "key in the container" mode, even attended?
-   *Recommended.*
-2. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
+New, from the review:
+
+1. **Research through the worker only**, with no direct proxy access for OpenCode? *Recommended.*
+   It costs step 8 on top of direct access, which could only read documentation.
+2. **Keep the workspace out of the worker?** *Recommended.* OpenCode passes the files a command
+   needs. Mounting it read-only would be easier for large programs, but every tool there could
+   then read everything.
+3. **Exact host names only** in `research.allow`? *Recommended.* Wildcards are easier to write,
+   and let data out through DNS.
+4. **Require Docker Engine 28** for this agent? *Recommended.* Older engines leave services on the
+   host reachable.
+5. **One request at a time and 8,192 output tokens per request** as defaults? *Recommended*, to
+   adjust after the first real runs.
+
+Still open:
+
+6. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
    alternative, as in the issue's example, is one file and a wider exposure.
-3. **Refuse reviewer lists mixing `subscription` and `api_key` agents?** *Recommended.* The
-   alternative is an explicit per-project opt-in.
-4. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
-5. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
+7. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
+8. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
    demand.
-6. **`max_run_tokens` required, with no default?** *Recommended.*
+9. **`max_run_tokens` required, with no default?** *Recommended.*
+
+The rule on mixed reviewer lists is a question in PR #89, so it is not repeated here.
 
 ## Evidence
 
 "Run" means observed on 2026-12-21 with OpenCode **2.6.6** (GitHub release for Linux arm64,
 SHA-256 `503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2`), in non-root,
-read-only containers without internet, using a fake model. "Source" means read at tag `v2.6.6`
-(`bd15a6c`), and "docs" at opencode.ai the same day. npm's `opencode-ai` package is still version
-1, whose configuration differs.
+read-only containers without internet, using a fake model. Network tests used Docker Engine 29.8.0
+and a throwaway k3s v1.33.5 cluster. The gateway, proxy, worker and guard were prototypes, not
+Goblins code. "Source" means read at tag `v2.6.6` (`bd15a6c`), and "docs" at opencode.ai the same
+day. npm's `opencode-ai` package is still version 1, whose configuration differs.
 
 | Claim | How |
 | --- | --- |
 | By default, a hostile repository redirects the key, and its plugin and MCP command read it, with no tool call | Run |
 | By default, the shell tool sees the key, and files outside the workspace can be read | Run |
 | A plugin written by the model's own `write` tool is loaded during the run | Run |
-| With layers 2 to 4, none of that works, during the run included | Run |
+| With layers 2 to 4 of section 4, none of that works, during the run included | Run |
 | Without the project switch, project headers with `{env:}` and agent prompts still apply | Run |
 | Symlinks bypass `external_directory: deny`, for reads and writes | Run |
 | `AGENTS.md` beside a file that is read is still loaded | Run |
 | Gateway prototype on an internal Docker network: a plugin inside OpenCode found no key and reached only the gateway. A limit of 350 tokens stopped the run at 440 | Run |
+| From an internal Docker network, unique names never appeared in the engine's traffic. From a normal network, or both at once, they did | Run |
+| From a plain internal Docker network, a service on the host was reachable. With an isolated bridge it was not | Run |
+| Some older Docker engines forward DNS from internal networks; `isolated` came with version 28 | Docs (CVE-2024-29018, release notes) |
+| On k3s, 4 of 4 unguarded pods reached the API server, DNS and a forbidden port within 0.1 seconds | Run |
+| 4 of 4 guarded pods reached only the gateway, by hosts entry, and none of their names reached the cluster's DNS | Run |
+| With no policy, or a policy denying everything, the guard failed and the main container never started | Run |
+| 60 parallel requests used 24,480 tokens against a limit of 2,000. With reservations, 600 used 1,632, including with no usage reported and with clients hanging up | Run |
+| OpenCode fetched a page and ran the AWS CLI and a Go SDK program through the worker, against fake endpoints. A 35 second command worked | Run |
+| OpenCode could not reach the proxy, DNS or the internet. The worker was refused other hosts, ports and altered tokens | Run |
+| `webfetch` works through a proxy with credentials and no DNS, so option A is possible | Run |
+| A repository could not replace the managed `research` server, even with project configuration on | Run |
+| If an MCP server is missing, OpenCode continues without its tools | Run, docs |
+| Go's public module mirror fetches modules it has not cached | Docs |
 | An unanswered permission request was still waiting after 12 seconds, and nothing in the code times it out | Run, source |
 | Over ACP, a rejected request ends the turn as `cancelled`. `opencode run` rejects by itself, continues and exits 0 | Run |
 | Resume in a new process keeps the history; another directory is refused | Run |
@@ -313,7 +512,15 @@ read-only containers without internet, using a fake model. "Source" means read a
 **Not verified:**
 
 - Any real provider: compatible endpoints, usage reporting, and error formats.
-- The `model` network on Kubernetes, and the gateway behind the egress proxy.
+- The research worker and proxy on Kubernetes: only the `model` policy and its guard ran there.
+- The guard on network plugins other than k3s's, and its behavior if a node's rules are rebuilt
+  later.
+- Docker engines older than 29.8.0, and IPv6 on either runtime.
+- Real AWS documentation pages through the proxy, which may need more hosts than the example
+  lists.
+- How far the input estimate is from a real provider's count, and whether each provider counts
+  reasoning within the output limit.
+- The gateway behind the egress proxy.
 - Whether the policy survives every compaction and long-session path.
 - How OpenCode behaves when a session database is reopened by a newer version.
 - That providers fetch remote URLs found in messages: the gateway's check for them is a
