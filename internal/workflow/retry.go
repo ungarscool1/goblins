@@ -13,6 +13,9 @@ var retryCommand = regexp.MustCompile(`^/goblins\s+retry$`)
 // decideTerminal handles an event on a finished task. The only thing that can happen to one is
 // a person asking to run a failed task again: completed and cancelled tasks stay as they are.
 func decideTerminal(task *core.Task, ev core.Event, f Facts, p Policy) Decision {
+	if d, ok := restartByCommand(task, ev, f, p); ok {
+		return d
+	}
 	c := ev.Comment
 	if task.State != core.StateFailed || ev.Type != core.EventCommentCreated || c == nil ||
 		!isHuman(c.Author, p) || !retryCommand.MatchString(strings.TrimSpace(firstLine(c.Body))) {
@@ -35,6 +38,9 @@ func (m *machine) retry(who string) {
 	switch m.t.ResumeState {
 	case "", core.StateBlocked, core.StateQuotaPaused, core.StateDiscovered:
 		m.t.ResumeState, m.t.CurrentJob = core.StateInvestigating, nil
+		if m.t.Foreign() {
+			m.t.ResumeState = core.StateReviewing // there is nothing to plan
+		}
 	}
 	for _, k := range []string{"plan", "implement", "review_fix", "triage", loopLimitPause} {
 		delete(m.t.Loops, k)

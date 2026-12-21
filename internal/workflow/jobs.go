@@ -138,6 +138,8 @@ type ReconcileResult struct {
 	Checks      []core.StatusCheck     `json:"checks,omitempty"`
 	Files       []string               `json:"files,omitempty"`
 	Protection  *core.BranchProtection `json:"protection,omitempty"`
+	// FixRefused says why Goblins may not push to somebody else's pull request, if it may not.
+	FixRefused string `json:"fix_refused,omitempty"`
 	// CanMerge says the SCM can merge at all.
 	CanMerge bool `json:"can_merge,omitempty"`
 }

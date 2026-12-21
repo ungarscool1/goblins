@@ -343,7 +343,7 @@ func (s *SCM) EnsurePullRequest(_ context.Context, d core.PullRequestDraft) (cor
 		}
 	}
 	pr := &core.PullRequest{Repo: d.Repo, Number: s.W.next(), Title: d.Title, Head: d.Head, Base: d.Base, Draft: d.Draft, Open: true,
-		HeadSHA: s.W.branches[d.Repo.Slug+"@"+d.Head], Author: s.W.Bot, URL: fmt.Sprintf("fake://%s/pull", d.Repo.Slug)}
+		HeadSHA: s.W.branches[d.Repo.Slug+"@"+d.Head], HeadRepo: d.Repo.Slug, Author: s.W.Bot, URL: fmt.Sprintf("fake://%s/pull", d.Repo.Slug)}
 	s.W.prs[d.Repo.Slug+"#"+pr.Number] = pr
 	return *pr, true, nil
 }
@@ -408,10 +408,7 @@ func (w *World) ReviewsOn(repo, number string) []core.ReviewDraft {
 func (s *SCM) ReviewThreads(_ context.Context, repo core.RepoRef, number string) ([]core.ReviewThread, error) {
 	s.W.mu.Lock()
 	defer s.W.mu.Unlock()
-	out := slices.Clone(s.W.threads[repo.Slug+"#"+number])
-	if out == nil {
-		out = []core.ReviewThread{}
-	}
+	out := []core.ReviewThread{}
 	for i, r := range s.W.reviews[repo.Slug+"#"+number] {
 		for j, c := range r.Comments {
 			id := fmt.Sprintf("%d-%d", i, j)
@@ -420,7 +417,7 @@ func (s *SCM) ReviewThreads(_ context.Context, repo core.RepoRef, number string)
 				Author: s.W.Bot, CommitSHA: r.CommitSHA, Own: true})
 		}
 	}
-	return out, nil
+	return append(out, s.W.threads[repo.Slug+"#"+number]...), nil // which hold the replies
 }
 
 func (s *SCM) StatusChecks(_ context.Context, repo core.RepoRef, sha string) ([]core.StatusCheck, error) {

@@ -30,8 +30,8 @@ func (m *machine) afterReport(reason, note string) {
 // pullRequestLine opens a comment about a task whose pull request may not have been mentioned
 // on the ticket yet, as that happens in the report.
 func (m *machine) pullRequestLine() string {
-	if m.t.PullRequest == nil {
-		return ""
+	if m.t.PullRequest == nil || m.t.Foreign() {
+		return "" // a comment on the pull request itself need not link to it
 	}
 	return "Pull request: " + prLink(*m.t.PullRequest) + "\n\n"
 }
@@ -62,7 +62,7 @@ func (m *machine) onPullRequestEvent() {
 		m.ignore("the pull request is looked at again once this round ends")
 		return
 	}
-	if m.t.Kind == core.TaskReviewOnly {
+	if m.t.Foreign() {
 		m.onReviewOnlyEvent()
 		return
 	}
@@ -98,8 +98,11 @@ func (m *machine) onReviewOnlyEvent() {
 	switch {
 	case m.ev.Type == core.EventPRClosed:
 		m.t.CurrentJob = nil
-		m.moveTo(core.StateCompleted, "the pull request was closed")
-	case m.ev.Type == core.EventPRSynchronized && pr != nil && pr.HeadSHA != m.t.HeadSHA:
+		m.finish("the pull request was closed")
+	case !m.p.ReviewPullRequests || m.p.StopAtReport || m.t.CurrentJob != nil:
+		m.ignore("nobody asked for a review of this head")
+	case m.ev.Type == core.EventPRSynchronized && pr != nil && pr.HeadSHA != m.t.HeadSHA &&
+		!m.reviewed(pr.HeadSHA):
 		m.t.HeadSHA = pr.HeadSHA
 		m.t.PullRequest = pr
 		m.enqueueMain(JobReview, ReviewPayload{SHA: pr.HeadSHA}, m.reviewLimitKey(), 3)
@@ -125,6 +128,10 @@ func (m *machine) onReconcileDone(o *core.JobOutcome) {
 	res, ok := decode[ReconcileResult](o)
 	if !ok || res.PullRequest.Number == "" {
 		m.block("reading the pull request returned nothing usable")
+		return
+	}
+	if m.t.Foreign() {
+		m.onLook(res)
 		return
 	}
 	m.t.CurrentJob = nil

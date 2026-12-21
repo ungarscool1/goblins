@@ -44,13 +44,18 @@ inside job results.
 | `blocked`, `quota-paused` | the state recorded when they were entered, or `investigating` if requirements changed meanwhile |
 | `failed`           | the state it failed in, on `/goblins retry` only, or `investigating` when that is unknown |
 
-`CheckTransition` enforces the table on every commit, so a bug in the machine stops
-a task instead of corrupting it.
+A task about somebody else's pull request (`review-only`) can also go from `blocked`, `completed`,
+`failed` or `cancelled` to `reviewing`, when a person gives a
+[command](pull-request-commands.md) there, and from `pr-open` to `awaiting-review` or `completed`.
+
+`CheckTransition` enforces the table on every commit, and `CheckTaskTransition` adds those for that
+kind of task only, so a bug in the machine stops a task instead of corrupting it.
 
 ## Invariants
 
 1. **No implementation job exists before approval.** Only `onApproval` enqueues the
-   first one, and only from `design-proposed`.
+   first one, and only from `design-proposed`. On somebody else's pull request there is no
+   design: an accepted `fix` command takes its place, for one correction of one head.
 2. **Approval binds to one exact design.** It records revision, hash, approver and
    comment. It requires a human actor, sufficient tracker permission, a *newly created*
    comment *written after* that revision was proposed, and the command alone on the
@@ -102,6 +107,10 @@ with at least `MinApprovePermission`:
 | `/goblins cancel`       | Stop everything and clean up                          |
 | `/goblins retry`        | Run a `failed` task again, from the step that failed  |
 | `/goblins deploy <sha>` | Approve deploying that commit, when the project's environment asks (`approve: true`) |
+
+On pull requests somebody else wrote, `@<handle> review` and `@<handle> fix` are commands too, if the
+project turns them on. They have rules of their own: see
+[pull-request-commands.md](pull-request-commands.md).
 
 ## What Goblins posts, and where
 

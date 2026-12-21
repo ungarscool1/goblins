@@ -27,11 +27,13 @@ const (
 	StateQuotaPaused    State = "quota-paused"
 )
 
-// TaskKind distinguishes full issue workflows from review-only ones.
+// TaskKind distinguishes full issue workflows from work on other people's pull requests.
 type TaskKind string
 
 const (
-	TaskIssue      TaskKind = "issue"
+	TaskIssue TaskKind = "issue"
+	// TaskReviewOnly follows a pull request somebody else wrote. It only reads, unless its
+	// Command is an accepted CommandFix.
 	TaskReviewOnly TaskKind = "review-only"
 )
 
@@ -124,6 +126,15 @@ type Task struct {
 	CorrectionFeedback string       `json:"correction_feedback,omitempty"`
 	PullRequest        *PullRequest `json:"pull_request,omitempty"`
 	Workspace          string       `json:"workspace,omitempty"`
+
+	// Command is what a person asked for on somebody else's pull request, while it is under
+	// way, and NextCommand what runs after it: there is never a second one at a time.
+	Command     *PullRequestCommand `json:"command,omitempty"`
+	NextCommand *PullRequestCommand `json:"next_command,omitempty"`
+	// SeenCommands are the comments whose commands were accepted, and ReviewedKeys every
+	// commit reviewed, as ReviewedKey names them. Both are bounded.
+	SeenCommands []string `json:"seen_commands,omitempty"`
+	ReviewedKeys []string `json:"reviewed_keys,omitempty"`
 
 	// Loops counts bounded iterations per loop name; the engine enforces limits.
 	Loops map[string]int `json:"loops,omitempty"`

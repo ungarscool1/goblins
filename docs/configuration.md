@@ -203,6 +203,21 @@ the ticket or the implementer. A manifest may
 name them only with `manifest_secrets: true`. They are the one kind of credential a sandbox may hold
 ([ADR 0008](adr/0008-runner-and-sandbox.md)); agents and production credentials never reach a check.
 
+## Commands on other people's pull requests
+
+`policy.pull_request_commands` lets people with access ask for a review of, or a fix on, a pull request
+somebody else wrote. Everything is off by default, and `review` and `fix` are separate gates.
+`review_pull_requests` turns on neither. `fix` requires `validation`. See
+[pull-request-commands.md](pull-request-commands.md).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `handle` | none | The account commands are addressed to. Required when a gate is on |
+| `review` | `false` | Allow `@<handle> review` |
+| `fix` | `false` | Allow `@<handle> fix`, which pushes to the pull request's own branch |
+| `min_review_permission` | `write` | Least access for `review`: `write` or `admin` |
+| `min_fix_permission` | `write` | Least access for `fix`: `write` or `admin` |
+
 ## Skipping checks is an explicit choice
 
 A project must name a `validation`, or set `policy.allow_unvalidated_draft_pr: true`. It must
