@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,8 +14,45 @@ import (
 
 // Memory is a project's memory: its knowledge sources and how much of a prompt they may take.
 type Memory struct {
-	Sources []memory.Source
-	Budget  int
+	Sources    []memory.Source
+	Budget     int
+	Repository *RepositoryDocs
+}
+
+// RepositoryDocs is the project's own documentation, read through its SCM.
+type RepositoryDocs struct {
+	Reader   core.RepositoryReader
+	Globs    []string
+	Required bool
+	Cache    *memory.BlobCache
+}
+
+// MemorySources are a project's knowledge sources as a task on its base branch's latest commit
+// would read them now.
+func MemorySources(pr *Project) []memory.Source {
+	if pr.Memory == nil {
+		return nil
+	}
+	return sources(pr, core.Task{})
+}
+
+// sources are a run's knowledge sources: the project's, and its repository's documentation at
+// the commit the task works from, or else the base branch's latest.
+func sources(pr *Project, task core.Task) []memory.Source {
+	r := pr.Memory.Repository
+	if r == nil {
+		return pr.Memory.Sources
+	}
+	src := memory.Repository{Reader: r.Reader, Repo: pr.Repo, Ref: task.BaseSHA, Globs: r.Globs,
+		Cache: r.Cache}
+	if src.Ref == "" {
+		// Found by the search, so a failure stops only a run that requires the source.
+		src.Resolve = func(ctx context.Context) (string, error) {
+			return pr.SCM.ResolveBranch(ctx, pr.Repo, pr.BaseBranch)
+		}
+	}
+	return append(slices.Clone(pr.Memory.Sources), memory.Source{Name: "repo",
+		Required: r.Required, Source: src})
 }
 
 // namespaces are where a project's memories live: its own, and its installation's. Nothing of
@@ -33,7 +71,7 @@ func (p *Pipeline) addMemory(ctx context.Context, jc scheduler.JobContext, role 
 	}
 	text := jc.Task.Title + "\n" + req.Prompt[:min(len(req.Prompt), 6000)]
 	pack, err := memory.Build(ctx, memory.Request{Namespaces: p.namespaces(jc.Task.Project),
-		Store: p.Memories, Sources: pr.Memory.Sources, Text: text, Budget: pr.Memory.Budget,
+		Store: p.Memories, Sources: sources(pr, jc.Task), Text: text, Budget: pr.Memory.Budget,
 		Now: time.Now()})
 	if err != nil {
 		return err
