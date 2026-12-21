@@ -113,7 +113,7 @@ func Register(r *providers.Registry) {
 // Info implements core.Provider.
 func (a *Agent) Info() core.ProviderInfo {
 	return core.ProviderInfo{Kind: core.ProviderAgent, Type: typeName, Name: a.name,
-		ContractVersion: core.ContractVersion,
+		ContractVersion: core.ContractVersion, Billing: core.BillingSubscription,
 		Capabilities: []core.Capability{core.CapAgentResume, core.CapAgentStreaming,
 			core.CapAgentEffort}}
 }

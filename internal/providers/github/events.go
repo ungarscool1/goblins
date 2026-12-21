@@ -140,14 +140,34 @@ type pullRequest struct {
 	HTMLURL string `json:"html_url"`
 	User    user   `json:"user"`
 	Head    struct {
-		Ref string `json:"ref"`
-		SHA string `json:"sha"`
+		Ref  string   `json:"ref"`
+		SHA  string   `json:"sha"`
+		Repo *gitRepo `json:"repo"` // null once a fork is deleted
 	} `json:"head"`
 	Base struct {
-		Ref string `json:"ref"`
+		Ref  string   `json:"ref"`
+		Repo *gitRepo `json:"repo"`
 	} `json:"base"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type gitRepo struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+}
+
+// headRepo names the repository holding the head, or nothing when GitHub does not say. The
+// same repository goes by the configured name, which can be an older one than GitHub's.
+func (p pullRequest) headRepo(repo string) string {
+	switch head, base := p.Head.Repo, p.Base.Repo; {
+	case head == nil:
+		return ""
+	case base != nil && head.ID != 0 && head.ID == base.ID:
+		return repo
+	default:
+		return head.FullName
+	}
 }
 
 func (p pullRequest) canonical(repo string) core.PullRequest {
@@ -156,6 +176,7 @@ func (p pullRequest) canonical(repo string) core.PullRequest {
 		Base: p.Base.Ref, Draft: p.Draft, Open: p.State == "open", Merged: p.Merged,
 		Author:   actorOf(p.User),
 		FetchRef: "refs/pull/" + strconv.FormatInt(p.Number, 10) + "/head",
+		HeadRepo: p.headRepo(repo),
 	}
 }
 

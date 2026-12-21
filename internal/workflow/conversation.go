@@ -181,6 +181,10 @@ func (m *machine) onTriageDone(o *core.JobOutcome) {
 				escalate = why
 			}
 		case TriageDesignChange:
+			if m.t.Foreign() {
+				m.beyondPullRequest(f, item.Evidence)
+				continue
+			}
 			m.setStatus(f, core.FindingDisputed, "needs a design change: "+item.Evidence)
 			m.reply(f, cleanReply("Doing this would change what the approved design says, so it "+
 				"needs a new design approval first: "+item.Evidence))
@@ -201,7 +205,7 @@ func (m *machine) onTriageDone(o *core.JobOutcome) {
 	case len(fixes) > 0:
 		m.sendBack("the review", RenderTriagedFeedback(fixes, m.t.HeadSHA), fixes, m.t.HeadSHA)
 	default:
-		m.enqueueReconcile()
+		m.afterTriage()
 	}
 }
 
@@ -280,7 +284,7 @@ func (m *machine) onReplyDone(o *core.JobOutcome) {
 		m.ignore("reply posted")
 		return
 	}
-	if m.t.State == core.StateBlocked || Terminal(m.t.State) {
+	if m.t.State == core.StateBlocked || Terminal(m.t.State) || m.t.Foreign() {
 		m.ignore("reply failed while nobody is waiting on it: " + o.Message)
 		return
 	}

@@ -40,6 +40,10 @@ func WriteAudit(ctx context.Context, w io.Writer, store core.StateStore, id stri
 	if task.PullRequest != nil {
 		_, _ = fmt.Fprintf(w, "pull request: %s\n", task.PullRequest.Number)
 	}
+	if c := task.Command; c != nil {
+		_, _ = fmt.Fprintf(w, "command: %s, by %s in comment %s, on commit %s\n", c.Verb,
+			c.Actor.Login, c.CommentID, c.HeadSHA)
+	}
 	_, _ = fmt.Fprintln(w, "\ntransitions:")
 	for _, t := range transitions {
 		_, _ = fmt.Fprintf(w, "  %s  %s -> %s  %s\n", t.At.UTC().Format(time.RFC3339), t.From, t.To,

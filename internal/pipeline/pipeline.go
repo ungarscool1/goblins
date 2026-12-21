@@ -90,6 +90,8 @@ type Project struct {
 	MinApprove core.Permission
 	// TrustedReviewBots are automated reviewers whose remarks count as review input.
 	TrustedReviewBots []string
+	// Commands says what people may ask for on pull requests somebody else wrote.
+	Commands workflow.PullRequestCommands
 }
 
 // Pipeline resolves projects and exposes the handlers.
@@ -108,9 +110,9 @@ type Pipeline struct {
 func (p *Pipeline) Handlers() map[core.JobKind]scheduler.Handler {
 	return map[core.JobKind]scheduler.Handler{
 		workflow.JobPlan:      p.plan,
-		workflow.JobImplement: p.implement,
+		workflow.JobImplement: byOwner(p.implement, p.implementFix),
 		workflow.JobValidate:  p.validate,
-		workflow.JobPublish:   p.publish,
+		workflow.JobPublish:   byOwner(p.publish, p.publishFix),
 		workflow.JobReview:    p.review,
 		workflow.JobReconcile: p.reconcile,
 		workflow.JobMerge:     p.merge,
@@ -445,7 +447,7 @@ func (p *Pipeline) validate(ctx context.Context, jc scheduler.JobContext) (any, 
 		return workflow.ValidateResult{Report: reusedReport(jc.Task)}, nil
 	}
 	if pr.Validation == nil {
-		if !pr.AllowUnvalidated {
+		if !pr.AllowUnvalidated || jc.Task.Foreign() {
 			return nil, core.Errorf(core.KindForbidden, "pipeline.validate", "this project configures no validation and does not allow untested pull requests")
 		}
 		return workflow.ValidateResult{Report: core.ValidationReport{Status: core.ValidationSkipped, Summary: "no validation is configured for this project"}, Skipped: true}, nil
@@ -478,9 +480,11 @@ func (p *Pipeline) validate(ctx context.Context, jc scheduler.JobContext) (any, 
 	if err != nil {
 		return nil, err
 	}
-	pending := pr.Environment != nil && pr.ApproveDeploy && !payload.DeployApproved &&
+	// Being asked to correct somebody's pull request is not being asked to deploy it.
+	deploys := pr.Environment != nil && !jc.Task.Foreign()
+	pending := deploys && pr.ApproveDeploy && !payload.DeployApproved &&
 		report.Status == core.ValidationPassed
-	if !pending {
+	if deploys && !pending {
 		if report, err = p.withEnvironment(ctx, jc, pr, payload.SHA, scratch, report); err != nil {
 			return nil, err
 		}
@@ -581,20 +585,4 @@ func (p *Pipeline) comment(ctx context.Context, jc scheduler.JobContext) (any, e
 		return nil, err
 	}
 	return workflow.CommentResult{Via: "tracker", PostedAt: posted.CreatedAt}, nil
-}
-
-func (p *Pipeline) notify(ctx context.Context, jc scheduler.JobContext) (any, error) {
-	pr, err := p.project(jc.Task.Project)
-	if err != nil {
-		return nil, err
-	}
-	payload, err := decodePayload[workflow.NotifyPayload](jc.Job)
-	if err != nil {
-		return nil, err
-	}
-	if pr.Notification == nil {
-		p.Log.Info("operator notification", "project", pr.ID, "task", jc.Task.ID, "severity", payload.Severity, "title", payload.Title, "body", payload.Body)
-		return struct{}{}, nil
-	}
-	return struct{}{}, pr.Notification.Notify(ctx, core.Notification{IdempotencyKey: jc.Job.IdempotencyKey, Project: pr.ID, Subject: jc.Task.Subject, Severity: payload.Severity, Title: payload.Title, Body: payload.Body})
 }

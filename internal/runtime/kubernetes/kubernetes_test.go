@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,53 @@ func TestPodsAreConfined(t *testing.T) {
 	}
 	if len(srv.Objects("secrets")) != 0 || len(srv.Objects("pods")) != 0 {
 		t.Fatal("cleanup left objects behind")
+	}
+}
+
+// A pod is made from its workload alone: nothing the chart gives the control plane, such as its
+// environment, secrets, volumes, annotations or identity, is passed on.
+func TestPodsCarryNothingOfTheControlPlane(t *testing.T) {
+	t.Setenv("GOBLINS_WEBHOOK_SECRET", "control-plane-secret")
+	t.Setenv("PGPASSWORD", "control-plane-secret")
+	rt, srv := newRuntime(t, func(o *Options) { o.ServiceAccount = "goblins-workload" })
+	if _, err := rt.Create(context.Background(), core.WorkloadSpec{Name: "agent", Image: "i",
+		Command: []string{"ok"}, Network: core.NetworkEgress,
+		Env:     map[string]string{"HOME": "/tmp"},
+		Secrets: map[string]core.Secret{"TOKEN": core.NewSecret("job-secret")},
+		Mounts:  []core.Mount{{Volume: "work", Target: "/workspace"}},
+		Trust:   core.TrustCredentialed}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(pods(t, srv)[0])
+	var p pod
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "control-plane-secret") ||
+		strings.Contains(string(raw), "imagePullSecrets") {
+		t.Errorf("pod = %s", raw)
+	}
+	for k := range p.Metadata.Annotations {
+		if !strings.HasPrefix(k, "goblins.dev/") {
+			t.Errorf("annotation %s", k)
+		}
+	}
+	var env, vols []string
+	for _, e := range p.Spec.Containers[0].Env {
+		env = append(env, e.Name)
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef.Name != secretName("agent") {
+			t.Errorf("%s comes from the Secret %s", e.Name, e.ValueFrom.SecretKeyRef.Name)
+		}
+	}
+	for _, v := range p.Spec.Volumes {
+		vols = append(vols, v.Name)
+		if v.EmptyDir == nil && v.PVC == nil {
+			t.Errorf("volume %s is neither a claim nor empty", v.Name)
+		}
+	}
+	if !slices.Equal(env, []string{"HOME", "TOKEN"}) || len(vols) != 2 ||
+		p.Spec.ServiceAccountName != "goblins-workload" {
+		t.Errorf("env = %v, volumes = %v, identity = %q", env, vols, p.Spec.ServiceAccountName)
 	}
 }
 

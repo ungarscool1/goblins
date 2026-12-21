@@ -1,6 +1,7 @@
 # ADR 0003: Compiled-in adapters behind capability-negotiated contracts
 
-**Status:** accepted
+**Status:** accepted. [ADR 0012](0012-out-of-process-providers.md) adds providers running as separate
+processes, for some kinds.
 
 **Context.** Trackers, SCMs, agents and runtimes must be interchangeable, and new
 ones must not require touching workflow logic. Features differ widely: a tracker
