@@ -207,7 +207,8 @@ name them only with `manifest_secrets: true`. They are the one kind of credentia
 
 A project must name a `validation`, or set `policy.allow_unvalidated_draft_pr: true`. It must
 name a `review` or list `stages.reviewers`, or set `policy.allow_skipped_review: true`. Without these, the configuration
-is refused at startup, and a task that still reaches such a step blocks.
+is refused at startup, and a task that still reaches such a step blocks. A `review` that only advises,
+such as [`pr-lens`](pr-lens.md), does not count as one.
 
 With the opt-in, the step reports `skipped`, never a pass: the commit is not recorded as
 validated, and the status comment says that nothing was tested. Use these only when a person

@@ -51,6 +51,12 @@ tracker passing the suite with read-only capabilities.
 `core.RepositoryReader` (`scm.files`: a tree and file contents at a commit, for memory). A provider without a
 capability gets a visible blocked state, not a guess. Threads are identified by their first remark.
 
+## Reviewers and advisers
+
+A `ReviewProvider` advertising `review.workspace` gets a read-only checkout of the commit, the base
+branch's tip and the diff. One that also advertises `review.advisory` adds findings to a review without
+counting as one, which suits static analysis: see [pr-lens.md](pr-lens.md).
+
 ## Versioning
 
 `core.ContractVersion` is bumped on breaking changes to the contracts. Adapters

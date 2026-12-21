@@ -389,12 +389,14 @@ type VolumeLister interface {
 
 // ReviewRequest asks for an independent review of a pull request at one exact commit.
 // The workspace fields are set only for providers advertising CapReviewWorkspace: a
-// read-only checkout of HeadSHA, and the diff against the base as data.
+// read-only checkout of HeadSHA, the tip of the base branch it was fetched with, and the diff
+// against the base as data, which is cut off when it is long.
 type ReviewRequest struct {
 	IdempotencyKey string
 	Repo           RepoRef
 	PullRequest    PullRequest
 	HeadSHA        string
+	BaseSHA        string
 	Design         string
 	Diff           string
 	Runtime        ExecutionRuntime

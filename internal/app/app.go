@@ -216,6 +216,9 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger, o Options
 				&pipeline.AgentReviewer{Name: fmt.Sprintf("%s-%s-%d", pc.ID, s.Agent, i),
 					Stage: st})
 		}
+		if err := pr.CheckReviewers(); err != nil {
+			return nil, err
+		}
 		if pc.Notification != "" {
 			if pr.Notification, err = build[core.NotificationProvider](b, providers.KindNotification, cfg.Notifications, pc.Notification); err != nil {
 				return nil, err
