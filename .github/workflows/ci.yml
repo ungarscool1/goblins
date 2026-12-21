@@ -34,6 +34,8 @@ jobs:
       - run: go test -tags integration ./test/integration/...
       # The MVP release gate. It also runs in `go test ./...`; this names it in the CI log.
       - run: go test -count=1 -v ./test/e2e/...
+      # The provider protocol, and the contract suites against an example built as its own module.
+      - run: make provider-test
   lint:
     runs-on: ubuntu-latest
     steps:

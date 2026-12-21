@@ -117,6 +117,7 @@ or if an adapter imports the workflow engine or storage.
 | [Workflow](docs/workflow.md)              | States, invariants, commands           |
 | [Console](docs/console.md)                | Watching and operating tasks on the web |
 | [Providers](docs/providers.md)            | Contracts and how to add an adapter    |
+| [External providers](docs/external-providers.md) | Providers as separate programs, and their protocol |
 | [Configuration](docs/configuration.md)    | File format and environment            |
 | [GitHub](docs/github.md)                  | App registration and permissions       |
 | [Claude](docs/claude.md)                  | Login, restrictions, durability        |

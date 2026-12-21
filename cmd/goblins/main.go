@@ -85,6 +85,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		defer sys.Close()
 		if mock != nil {
 			for _, p := range cfg.Projects {
 				mock.SetBranch(p.Repository, "main", "1111111111111111111111111111111111111111")
