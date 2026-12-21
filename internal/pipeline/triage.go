@@ -34,6 +34,11 @@ For each finding, read the code it is about, then choose one decision:
 - design_change: doing this would materially contradict the approved design. Say why, in evidence.
 - conflict: reviewers want incompatible things. Name both, in evidence.
 
+A person's clear request about code style that changes no behavior, such as removing a comment, is
+valid, and its plan needs no regression test. That nearby code does the same is no reason to dispute
+it. Dispute it only if it would hide a concrete risk that the code does not show, or break a rule the
+repository enforces: name that in one or two sentences, once. If they still want it, it is valid.
+
 A reply is posted in the review thread for people to read: keep it to a few sentences, with the
 evidence that settles the point and nothing that repeats the finding.
 

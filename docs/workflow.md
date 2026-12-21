@@ -171,6 +171,16 @@ it is pushed to the same pull request, and that commit is reviewed. `max_review_
 3) bounds this, after which the task blocks with the findings on the ticket. Findings cannot widen
 the design: implementation still rechecks the approval.
 
+### Comments in generated code
+
+Every round that writes code, the first one and each correction, tells the implementer that a comment
+explains why, not what: rationale, invariants, required ordering, protocol quirks, and security,
+concurrency, durability or compatibility constraints. Comments that repeat the code, a name, a type
+or a test's assertions are left out, and existing comments the change does not touch stay as they are.
+What the repository requires in writing or through a linter wins over this. The habit of nearby code
+does not. The rule is the same for every agent, and it is an instruction, not a check: nothing
+measures the result, and the automated reviewer is still told not to report style.
+
 Automated reviews with findings are published as comments and never as an approval or a change
 request, so they
 can neither satisfy nor block a person's branch protection, and each one says that it proves
@@ -230,6 +240,9 @@ needs-fix -> fixed-pending-confirmation -> resolved
 awaiting-reviewer, disputed, fixed-pending-confirmation -> open, when a person answers
 any -> stale, when the lines are gone from the head
 ```
+
+A person's request about code style that changes no behavior, such as removing a comment, is to be
+judged `valid`, unless that would hide a concrete risk or break a rule the repository enforces.
 
 What keeps this honest:
 
