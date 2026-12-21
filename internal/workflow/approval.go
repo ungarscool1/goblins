@@ -72,6 +72,10 @@ func unattendedBy(ev core.Event, f Facts, p Policy) *core.Authorization {
 
 // onOtherEvent handles a label that allows an item to run unattended, once it exists.
 func (m *machine) onOtherEvent() {
+	if m.ev.Type == core.EventJobUsage && m.ev.Job != nil {
+		m.count(m.ev.Job)
+		return
+	}
 	if !unattendedSignal(m.ev, m.f, m.p) || m.t.Unattended != nil || m.t.Escalated != "" {
 		m.ignore("event has no effect in this state")
 		return

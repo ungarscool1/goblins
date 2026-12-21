@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -192,6 +193,17 @@ func JobOutcomeEvent(task core.Task, job core.Job, o core.JobOutcome, now time.T
 	return core.Event{
 		Project: job.Project, Source: "engine", Type: core.EventJobFinished, Subject: task.Subject,
 		DedupKey: "job:" + job.ID + ":finished", OccurredAt: now, ReceivedAt: now, Job: &o,
+	}
+}
+
+// JobUsageEvent reports what an attempt of a job used, when the attempt ends without an
+// outcome because the job runs again.
+func JobUsageEvent(task core.Task, job core.Job, u core.AgentUsage, now time.Time) core.Event {
+	return core.Event{
+		Project: job.Project, Source: "engine", Type: core.EventJobUsage, Subject: task.Subject,
+		DedupKey:   fmt.Sprintf("job:%s:usage:%d", job.ID, job.Attempt),
+		OccurredAt: now, ReceivedAt: now,
+		Job: &core.JobOutcome{JobID: job.ID, Kind: job.Kind, Key: job.IdempotencyKey, Usage: u},
 	}
 }
 

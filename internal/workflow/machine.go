@@ -170,6 +170,7 @@ type machine struct {
 }
 
 func (m *machine) decision() Decision {
+	m.tidy()
 	if m.syncStatus(); !m.changed {
 		return Decision{Ignored: m.ignored}
 	}
@@ -256,7 +257,7 @@ const maxManualInput = 100
 // comment, which rules out quoted replies and prose that merely mentions them.
 var (
 	approveArgs = regexp.MustCompile(`^(\d+)(?:\s+([0-9a-f]{8,64}))?$`)
-	opCommand   = regexp.MustCompile(`^/goblins\s+(pause|resume|cancel)$`)
+	opCommand   = regexp.MustCompile(`^/goblins\s+(pause|resume|cancel|deploy\s+[0-9a-f]{7,40})$`)
 )
 
 func firstLine(s string) string {
@@ -398,43 +399,6 @@ func (m *machine) replan(trigger string) {
 	m.moveTo(core.StateInvestigating, trigger)
 }
 
-func (m *machine) onOperatorCommand(cmd string, c *core.Comment) {
-	if m.f.ActorPermission < m.p.MinApprovePermission {
-		m.reject(c, fmt.Sprintf("@%s, `/goblins %s` needs %s access.", c.Author.Login, cmd, m.p.MinApprovePermission))
-		return
-	}
-	switch cmd {
-	case "cancel":
-		m.cancelTask("cancelled by " + c.Author.Login)
-		m.progress("cancelled by @" + c.Author.Login + ".")
-	case "pause":
-		if m.t.State == core.StateBlocked || m.t.State == core.StateQuotaPaused {
-			m.ignore("already paused")
-			return
-		}
-		m.cancel = slices.Clone(mainKinds)
-		m.interrupt(core.StateBlocked, "paused by "+c.Author.Login, time.Time{})
-	case "resume":
-		if m.t.State != core.StateBlocked && m.t.State != core.StateQuotaPaused {
-			m.ignore("not paused")
-			return
-		}
-		// A person asked to continue, so bounded loops start over.
-		delete(m.t.Loops, "plan")
-		delete(m.t.Loops, "implement")
-		delete(m.t.Loops, "review_fix")
-		delete(m.t.Loops, "triage")
-		m.releaseHold()
-		m.resume("resumed by " + c.Author.Login)
-	}
-}
-
-func (m *machine) reject(c *core.Comment, msg string) {
-	m.jobs = append(m.jobs, core.JobDraft{Kind: JobComment, IdempotencyKey: m.t.ID + "/reject/" + c.ID, Payload: mustJSON(CommentPayload{Body: msg}), Priority: 10, MaxAttempts: 10})
-	m.changed = true
-	m.reason = "rejected command: " + msg
-}
-
 // onApproval enforces the human gate: a real person with sufficient access, in a
 // new comment written after the proposal, naming the exact current revision.
 func (m *machine) onApproval(args string, c *core.Comment) {
@@ -509,33 +473,6 @@ func (m *machine) onIssueEdited() {
 	}
 }
 
-// onEditWhilePaused applies the rules of the state the task will return to, so that
-// resuming cannot continue work that the edit invalidated.
-func (m *machine) onEditWhilePaused() {
-	switch m.t.ResumeState {
-	case core.StateInvestigating:
-		m.t.PendingInput = true
-	case core.StateWaitingForUser, core.StateDesignProposed:
-		m.replanOnResume()
-	case core.StateAgentReady, core.StateImplementing:
-		m.t.Approval = nil
-		m.cancel = slices.Clone(mainKinds)
-		m.progress("the requirements changed, so the approval of this design no longer applies. Goblins will revise the design and ask again once it resumes.")
-		m.replanOnResume()
-	case core.StatePROpen, core.StateReviewing, core.StateTesting, core.StateAwaitingReview:
-		m.t.Approval = nil
-		m.cancel = slices.Clone(mainKinds)
-		// Blocking also clears any pause timer: this needs a person, not the clock.
-		m.block("the requirements changed after a pull request was opened; a person needs to decide how to proceed")
-	}
-}
-
-// replanOnResume drops the saved job, so that leaving the pause starts a planning round.
-func (m *machine) replanOnResume() {
-	m.t.CurrentJob = nil
-	m.t.ResumeState = core.StateInvestigating
-}
-
 func (m *machine) onJobStarted() {
 	o := m.ev.Job
 	if o == nil || m.t.CurrentJob == nil || o.Key != m.t.CurrentJob.IdempotencyKey {
@@ -563,6 +500,7 @@ func (m *machine) onJobFinished() {
 		m.onSideJob(o)
 		return
 	}
+	m.count(o) // what a job used counts, whether or not its result still applies
 	// Results of superseded or cancelled jobs must never advance the task.
 	if m.t.CurrentJob == nil || o.Key != m.t.CurrentJob.IdempotencyKey {
 		m.ignore("outcome of a superseded job")
@@ -604,6 +542,9 @@ func (m *machine) onJobFinished() {
 func (m *machine) onSideJob(o *core.JobOutcome) {
 	if done, ok := sideDone[o.Kind]; ok {
 		done(m, o)
+		return
+	}
+	if m.deployAsked(o) {
 		return
 	}
 	if o.OK && o.Kind == JobComment && o.Key == m.t.DesignCommentKey {
@@ -730,6 +671,10 @@ func (m *machine) onValidateDone(o *core.JobOutcome) {
 		return
 	}
 	rep := res.Report
+	if res.DeployPending {
+		m.awaitDeploy(res)
+		return
+	}
 	if rep.Status == core.ValidationError {
 		m.block("validation could not run: " + rep.Summary)
 		return
