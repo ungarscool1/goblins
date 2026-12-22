@@ -1,0 +1,34 @@
+#!/bin/sh
+# Stands in for PR Lens' command. report.json is what a real build printed for a sample pull
+# request; its commits are replaced by those asked for. --fixture picks what goes wrong.
+set -eu
+dir=$(dirname "$0")
+fixture=ok
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fixture) fixture=$2 ;;
+    --base) base=$2 ;;
+    --head) head=$2 ;;
+  esac
+  shift 2
+done
+report() {
+  sed -e "s/8982df865137191be8795f5ca944bb410544e67e/$base/" \
+    -e "s/4926581b3764e0f02d1dc98d9f5fb94cf42b58df/$head/" "$dir/report.json"
+}
+echo "a warning on the way"
+case "$fixture" in
+  ok) report ;;
+  stale) head=$(printf '%040d' 9) && report ;;
+  truncated) report | head -c 700 ;;
+  text) echo "nothing to see here" ;;
+  oversized) head -c 600000 /dev/zero | tr '\0' 'x' ;;
+  huge) head -c 3000000 /dev/zero | tr '\0' 'x' ;;
+  model) report | sed 's/"mode":"deterministic"/"mode":"model"/' ;;
+  v2) report | sed 's#pr-lens.review/v1#pr-lens.review/v2#' ;;
+  failed)
+    report | sed -e 's/"status":"partial"/"status":"failed"/' -e 's/LANGUAGE_NOT_MAPPED/EXEC_FAILED/'
+    exit 1
+    ;;
+  crash) exit 3 ;;
+esac

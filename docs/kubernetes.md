@@ -96,7 +96,7 @@ both readers. Agents' parsers skip lines that are not theirs, and error checks s
 
 ```bash
 helm install goblins deploy/helm/goblins --namespace goblins --create-namespace \
-  --set existingSecret=goblins-env --set-file config=goblins.yaml
+  --values values.yaml --set-file config=goblins.yaml
 ```
 
 It creates:
@@ -112,9 +112,281 @@ It creates:
 - a **default-deny** network policy for the workloads namespace, and the two policies pods select;
 - a Service, an optional Ingress exposing `/webhooks/` only, and an optional metrics Service.
 
-`config` is your `goblins.yaml`, rendered with `tpl`. Secrets go in `existingSecret`, as
-environment variables, or `secretFiles`, mounted under `/run/secrets/<name>`, and the
-configuration refers to them by `*_env` or `*_file`.
+`config` is your `goblins.yaml`, rendered with `tpl`. It never holds a secret: it refers to
+environment variables and files by `*_env` or `*_file`, and the next section fills those.
+
+## Secrets
+
+The control plane reads its secrets from environment variables and files, which the kubelet fills
+from Secrets of the release namespace. The chart only needs their names, so any tool that makes
+Secrets works, and the chart depends on none. The control plane itself has no permission to read
+Secrets, and no value below may hold one.
+
+| Value | What it does |
+| --- | --- |
+| `secrets.env` | Secrets whose keys all become environment variables. On a duplicate, the last one wins |
+| `secrets.envKeys` | Single keys, as variables of another name. Prefer it: a missing key keeps the pod waiting, where a whole Secret lacking one starts without it |
+| `secrets.files` | Secrets mounted under `/run/secrets/<name>`. `items` picks keys and names their files |
+| `existingSecret`, `secretFiles` | Shorter forms: one Secret for `env`, and `files` without `items` |
+| `extraObjects` | Objects released with the chart, such as an `ExternalSecret`. Rendered with `tpl`; a Secret with values is refused, as Helm would keep it in the release |
+| `extraVolumes`, `extraVolumeMounts` | For the Secrets Store CSI driver |
+| `podAnnotations`, `serviceAccount.annotations` | For the Vault Agent injector and cloud identities |
+| `deploymentAnnotations` | For a controller that restarts the Deployment |
+| `imagePullSecrets` | Pull secrets of the control plane and the bundled PostgreSQL |
+| `workloads.imagePullSecrets` | Pull secrets of agents, checks and the egress proxy, in the workloads namespace |
+
+All but the last apply to the control plane's pod only. **Workloads get none of these Secrets,
+volumes, annotations or identities.** They run in another namespace, and get only the secrets a job
+needs, in a Secret of their own. `workloads.imagePullSecrets` is set on the workloads' service
+account, so only the kubelet uses it. Give it a read-only registry token.
+
+A plain Secret is enough to start:
+
+```bash
+kubectl -n goblins create secret generic goblins-github-app \
+  --from-file=private-key=app.pem --from-file=webhook-secret=webhook-secret.txt
+```
+
+```yaml
+# values: plain Secrets
+secrets:
+  env: [goblins-agent]                      # holds CLAUDE_CODE_OAUTH_TOKEN
+  envKeys:
+    GOBLINS_WEBHOOK_SECRET: {name: goblins-github-app, key: webhook-secret}
+  files:
+    github-app: {name: goblins-github-app, items: {private-key: key.pem}}
+```
+
+`goblins.yaml` then says `webhook_secret_env: GOBLINS_WEBHOOK_SECRET` and
+`private_key_file: /run/secrets/github-app/key.pem`.
+
+The examples below assume the release `goblins` in the namespace `goblins`, and a Vault whose `kv`
+engine (version 2) holds `goblins/github-app` and `goblins/agent`. Vault's `goblins` role lets the
+control plane's service account read `kv/data/goblins/*`. Operators and drivers are installed
+apart, before the chart.
+
+### External Secrets Operator
+
+`SecretStore` says where secrets are; swap its `provider` for another backend, and nothing else
+changes.
+
+```yaml
+# values: External Secrets Operator
+secrets:
+  env: [goblins-agent]
+  envKeys:
+    GOBLINS_WEBHOOK_SECRET: {name: goblins-github-app, key: webhook-secret}
+  files:
+    github-app: {name: goblins-github-app, items: {private-key: key.pem}}
+deploymentAnnotations:
+  reloader.stakater.com/auto: "true"        # needs Stakater Reloader, see "Rotation"
+extraObjects:
+  - apiVersion: external-secrets.io/v1
+    kind: SecretStore
+    metadata: {name: goblins}
+    spec:
+      provider:
+        vault:
+          server: http://vault.vault:8200
+          path: kv
+          version: v2
+          auth:
+            kubernetes:
+              mountPath: kubernetes
+              role: goblins
+              serviceAccountRef: {name: '{{ include "goblins.name" . }}'}
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: {name: goblins-github-app}
+    spec:
+      refreshInterval: 1m
+      secretStoreRef: {kind: SecretStore, name: goblins}
+      dataFrom: [{extract: {key: goblins/github-app}}]
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: {name: goblins-agent}
+    spec:
+      refreshInterval: 1m
+      secretStoreRef: {kind: SecretStore, name: goblins}
+      dataFrom: [{extract: {key: goblins/agent}}]
+```
+
+An `ExternalSecret`'s own templates go through `tpl` too: write `{{ "{{ .password }}" }}` for
+`{{ .password }}`.
+
+### Vault Secrets Operator
+
+`rolloutRestartTargets` restarts the control plane when a secret changes, with no other tool.
+
+```yaml
+# values: Vault Secrets Operator
+secrets:
+  env: [goblins-agent]
+  envKeys:
+    GOBLINS_WEBHOOK_SECRET: {name: goblins-github-app, key: webhook-secret}
+  files:
+    github-app: {name: goblins-github-app, items: {private-key: key.pem}}
+extraObjects:
+  - apiVersion: secrets.hashicorp.com/v1beta1
+    kind: VaultConnection
+    metadata: {name: goblins}
+    spec: {address: http://vault.vault:8200}
+  - apiVersion: secrets.hashicorp.com/v1beta1
+    kind: VaultAuth
+    metadata: {name: goblins}
+    spec:
+      vaultConnectionRef: goblins
+      method: kubernetes
+      mount: kubernetes
+      kubernetes: {role: goblins, serviceAccount: '{{ include "goblins.name" . }}'}
+  - apiVersion: secrets.hashicorp.com/v1beta1
+    kind: VaultStaticSecret
+    metadata: {name: goblins-github-app}
+    spec:
+      vaultAuthRef: goblins
+      type: kv-v2
+      mount: kv
+      path: goblins/github-app
+      refreshAfter: 1m
+      destination: {create: true, name: goblins-github-app, transformation: {excludeRaw: true}}
+      rolloutRestartTargets: [{kind: Deployment, name: '{{ include "goblins.name" . }}'}]
+  - apiVersion: secrets.hashicorp.com/v1beta1
+    kind: VaultStaticSecret
+    metadata: {name: goblins-agent}
+    spec:
+      vaultAuthRef: goblins
+      type: kv-v2
+      mount: kv
+      path: goblins/agent
+      refreshAfter: 1m
+      destination: {create: true, name: goblins-agent, transformation: {excludeRaw: true}}
+      rolloutRestartTargets: [{kind: Deployment, name: '{{ include "goblins.name" . }}'}]
+```
+
+Keep `excludeRaw`: without it the Secret also has a `_raw` key holding every value at once, which
+`secrets.env` would put in the environment.
+
+### Sealed Secrets
+
+The values are encrypted for one Secret name and namespace, so they may be in Git and in the
+release.
+
+```yaml
+# values: Sealed Secrets
+secrets:
+  env: [goblins-agent]
+extraObjects:
+  - apiVersion: bitnami.com/v1alpha1
+    kind: SealedSecret
+    metadata: {name: goblins-agent, namespace: goblins}
+    spec:
+      encryptedData:
+        CLAUDE_CODE_OAUTH_TOKEN: AgBy8h...    # from kubeseal
+      template: {metadata: {name: goblins-agent, namespace: goblins}}
+```
+
+### Secrets Store CSI driver
+
+Secrets become files in the pod, and no Secret object exists. Here `goblins.yaml` uses
+`webhook_secret_file: /run/secrets/vault/webhook-secret`.
+
+```yaml
+# values: Secrets Store CSI driver
+extraVolumes:
+  - name: vault
+    csi:
+      driver: secrets-store.csi.k8s.io
+      readOnly: true
+      volumeAttributes: {secretProviderClass: goblins}
+extraVolumeMounts:
+  - {name: vault, mountPath: /run/secrets/vault, readOnly: true}
+extraObjects:
+  - apiVersion: secrets-store.csi.x-k8s.io/v1
+    kind: SecretProviderClass
+    metadata: {name: goblins}
+    spec:
+      provider: vault
+      parameters:
+        vaultAddress: http://vault.vault:8200
+        roleName: goblins
+        objects: |
+          - objectName: webhook-secret
+            secretPath: kv/data/goblins/github-app
+            secretKey: webhook-secret
+          - objectName: key.pem
+            secretPath: kv/data/goblins/github-app
+            secretKey: private-key
+```
+
+### Vault Agent injector
+
+The injector adds containers to the control plane's pod, which write files under `/vault/secrets`.
+`podAnnotations` are not rendered with `tpl`, so Vault's templates are written as they are.
+
+```yaml
+# values: Vault Agent injector
+podAnnotations:
+  vault.hashicorp.com/agent-inject: "true"
+  vault.hashicorp.com/role: goblins
+  vault.hashicorp.com/agent-inject-secret-webhook-secret: kv/data/goblins/github-app
+  vault.hashicorp.com/agent-inject-template-webhook-secret: |
+    {{- with secret "kv/data/goblins/github-app" -}}
+    {{ index .Data.data "webhook-secret" }}
+    {{- end -}}
+```
+
+`goblins.yaml` then uses `webhook_secret_file: /vault/secrets/webhook-secret`.
+
+### Before a secret exists
+
+A pod naming a Secret that is missing, or a key of `secrets.envKeys` or `items` that is, waits and
+starts by itself once the provider has made it. `kubectl -n goblins describe pod` says what it waits
+for, such as `secret "goblins-github-app" not found`. `helm install --wait` waits with it, up to
+its timeout.
+
+### Rotation
+
+Goblins reads its secrets once, when it starts, so a new value needs a restart. **A restart loses no
+task**: state is in the database, and a job that was running starts again. On SQLite the control
+plane is away for a few seconds, during which webhooks are refused; polling an event source catches
+up.
+
+| Provider | What restarts the control plane |
+| --- | --- |
+| Vault Secrets Operator | `rolloutRestartTargets`, as above |
+| External Secrets Operator, Sealed Secrets, plain Secrets | [Reloader](https://github.com/stakater/Reloader), with `reloader.stakater.com/auto: "true"` in `deploymentAnnotations`. It watches the Secrets the Deployment names |
+| CSI driver, Vault Agent injector | Nothing by itself: they renew the files (the driver only with `enableSecretRotation`), which are read at the next restart |
+| Any | `kubectl -n goblins rollout restart deployment/goblins` |
+
+Keep the old value valid until the restart is over. A pull secret needs none: the kubelet reads it
+for each pull.
+
+### The bundled PostgreSQL's password
+
+`postgresql.auth.existingSecret` names a Secret holding the password, from any provider. The control
+plane builds its DSN from it, so that Secret needs nothing else, and any character is fine.
+
+```yaml
+# values: bundled PostgreSQL
+storage: {driver: postgres}
+postgresql:
+  enabled: true
+  auth: {existingSecret: goblins-db, passwordKey: password}
+```
+
+Without it, the chart generates a password at the first install and reads it back afterwards. That
+needs access to the cluster, so a render without any (`helm template`, `--dry-run=client`, Argo CD)
+**is refused** rather than given another password at each run. The generated password is also kept
+in the Helm release, which an `existingSecret` avoids.
+
+To move an installed release to your own Secret, give it the password the database has now, from the
+Secret `<release>-postgresql`. PostgreSQL reads the password only when it creates its data, so **a
+new value in the Secret does not change it**. Don't let a provider rotate it alone: change both,
+then restart the control plane.
+
+```bash
+kubectl -n goblins exec -it goblins-postgresql-0 -- psql -U goblins -c '\password goblins'
+```
 
 ## Subscription logins in a cluster
 
@@ -129,8 +401,14 @@ An agent's subscription login is the most valuable thing a workload holds. On Ku
 | Logging in | `agentLogin.enabled=true` creates a login pod: `kubectl -n <ns> attach -it goblins-agent-login`, then disable it again |
 | Refreshing | The CLI refreshes its own login inside agent pods, in the same claim |
 | Expiry | A task pauses and an operator is told, as on Docker; nothing logs in unattended |
-| A token instead | `oauth_token_env` on the agent, from `existingSecret`. It reaches agent pods as a Secret reference, never in the pod spec |
+| A token instead | `oauth_token_env` on the agent, from [`secrets`](#secrets). It reaches agent pods as a Secret reference, never in the pod spec |
 | Separate installations | One namespace, claim and release per installation, as with Compose projects |
+
+An agent with `billing_mode: api_key` has no login. Put its key in `existingSecret` and name it with
+`api_key_env`. It reaches agent pods the way a token does, as a reference to a Secret deleted with the pod. Anyone
+who can read Secrets in the workloads namespace while an agent runs can read the key, and use it
+anywhere. Its `session_volume` is a claim with sessions and no login
+([claude.md](claude.md#using-an-api-key)).
 
 A `ReadWriteOnce` claim is attached to one node at a time, so two agent runs sharing a login are
 serialized by the scheduler's per-agent limit (`max_concurrent: 1`). Raise it only with a storage
@@ -141,7 +419,8 @@ class offering `ReadWriteMany`.
 `internal/runtime/kubernetes/fakek8s` is an API server for one namespace, enforcing the `restricted`
 standard and simulating the pod lifecycle. The runtime contract suite runs against it, as it does
 against Docker. `test/helm` renders the chart and checks it asks for no cluster-wide access and
-stays restricted; it needs the `helm` binary. No test needs a cluster.
+stays restricted, that every example of [Secrets](#secrets) renders, and that workloads get nothing
+from them; it needs the `helm` binary. No test needs a cluster.
 
 With one, `go test -tags kubernetes ./test/integration` runs the runtime suite, confinement and
 services against it, given `GOBLINS_K8S_URL`, `GOBLINS_K8S_TOKEN_FILE`, `GOBLINS_K8S_CA_FILE` and

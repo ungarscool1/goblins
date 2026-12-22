@@ -44,13 +44,18 @@ inside job results.
 | `blocked`, `quota-paused` | the state recorded when they were entered, or `investigating` if requirements changed meanwhile |
 | `failed`           | the state it failed in, on `/goblins retry` only, or `investigating` when that is unknown |
 
-`CheckTransition` enforces the table on every commit, so a bug in the machine stops
-a task instead of corrupting it.
+A task about somebody else's pull request (`review-only`) can also go from `blocked`, `completed`,
+`failed` or `cancelled` to `reviewing`, when a person gives a
+[command](pull-request-commands.md) there, and from `pr-open` to `awaiting-review` or `completed`.
+
+`CheckTransition` enforces the table on every commit, and `CheckTaskTransition` adds those for that
+kind of task only, so a bug in the machine stops a task instead of corrupting it.
 
 ## Invariants
 
 1. **No implementation job exists before approval.** Only `onApproval` enqueues the
-   first one, and only from `design-proposed`.
+   first one, and only from `design-proposed`. On somebody else's pull request there is no
+   design: an accepted `fix` command takes its place, for one correction of one head.
 2. **Approval binds to one exact design.** It records revision, hash, approver and
    comment. It requires a human actor, sufficient tracker permission, a *newly created*
    comment *written after* that revision was proposed, and the command alone on the
@@ -102,6 +107,10 @@ with at least `MinApprovePermission`:
 | `/goblins cancel`       | Stop everything and clean up                          |
 | `/goblins retry`        | Run a `failed` task again, from the step that failed  |
 | `/goblins deploy <sha>` | Approve deploying that commit, when the project's environment asks (`approve: true`) |
+
+On pull requests somebody else wrote, `@<handle> review` and `@<handle> fix` are commands too, if the
+project turns them on. They have rules of their own: see
+[pull-request-commands.md](pull-request-commands.md).
 
 ## What Goblins posts, and where
 
@@ -155,6 +164,9 @@ A review looks at one exact commit, once per commit and prompt version. Reviewer
 order: the project's `review` provider, then each of `stages.reviewers`. No reviewer is required by
 the code, and none is assumed.
 
+A provider that only advises, such as [PR Lens](pr-lens.md), is not in that order. It runs first, and its
+findings are added to those of the reviewer. If it fails, the review goes on without it.
+
 | Situation                                        | Effect                                        |
 | ------------------------------------------------ | --------------------------------------------- |
 | Reviewer has no login, no quota or lacks a feature | The next reviewer takes over                |
@@ -170,6 +182,16 @@ A correction goes back to the implementer with the findings as data. Checks run 
 it is pushed to the same pull request, and that commit is reviewed. `max_review_fix_loops` (default
 3) bounds this, after which the task blocks with the findings on the ticket. Findings cannot widen
 the design: implementation still rechecks the approval.
+
+### Comments in generated code
+
+Every round that writes code, the first one and each correction, tells the implementer that a comment
+explains why, not what: rationale, invariants, required ordering, protocol quirks, and security,
+concurrency, durability or compatibility constraints. Comments that repeat the code, a name, a type
+or a test's assertions are left out, and existing comments the change does not touch stay as they are.
+What the repository requires in writing or through a linter wins over this. The habit of nearby code
+does not. The rule is the same for every agent, and it is an instruction, not a check: nothing
+measures the result, and the automated reviewer is still told not to report style.
 
 Automated reviews with findings are published as comments and never as an approval or a change
 request, so they
@@ -230,6 +252,9 @@ needs-fix -> fixed-pending-confirmation -> resolved
 awaiting-reviewer, disputed, fixed-pending-confirmation -> open, when a person answers
 any -> stale, when the lines are gone from the head
 ```
+
+A person's request about code style that changes no behavior, such as removing a comment, is to be
+judged `valid`, unless that would hide a concrete risk or break a rule the repository enforces.
 
 What keeps this honest:
 

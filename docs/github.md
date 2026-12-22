@@ -95,7 +95,8 @@ polling can run together, since one fact has one identity and is processed once.
 ## Pull requests
 
 - Work is pushed to `goblins/<task-id>`, never to a default or protected branch and never
-  with force. A diverged branch stops the task rather than overwriting anything.
+  with force. A diverged branch stops the task rather than overwriting anything. The one exception is
+  the `fix` command below, which pushes to the branch of the pull request it was given on.
 - Only git's own refusal (`fetch first`, `non-fast-forward`) counts as diverged. A push GitHub
   turns down for a reason of its own, such as an error during an outage, is retried. If it
   keeps failing, the task becomes `blocked`, keeping the validated commit, and
@@ -109,6 +110,15 @@ polling can run together, since one fact has one identity and is processed once.
 - Asking another service's bot for a review by comment, such as `@codex review`, is not
   implemented. It has not been verified that a bot comment triggers one, so review goes
   through the provider-independent review stage (#13, #19).
+
+## Commands on other people's pull requests
+
+With [`pull_request_commands`](pull-request-commands.md), people can comment `@<handle> review` or
+`@<handle> fix`. The handle is the App's slug, the last part of its page's address
+(`https://github.com/apps/<slug>`). It needs the `Issue comment` event and no further permission: `fix`
+pushes with the same `Contents: write`. GitHub refuses a correction that changes `.github/workflows`,
+as the App lacks the Workflows permission. A pull request whose head repository GitHub does not name,
+as happens once a fork is deleted, counts as one from a fork.
 
 ## Following pull requests
 

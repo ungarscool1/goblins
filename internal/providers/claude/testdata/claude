@@ -6,8 +6,13 @@ args="$*"
 mkdir -p "$CLAUDE_CONFIG_DIR"
 {
   printf 'ARGS %s\n' "$args"
+  printf 'OTHER oauth=[%s] base=[%s] headers=[%s]\n' "${CLAUDE_CODE_OAUTH_TOKEN:-}" "${ANTHROPIC_BASE_URL:-}" "${ANTHROPIC_CUSTOM_HEADERS:-}"
   printf 'ENV ANTHROPIC_API_KEY=[%s] ANTHROPIC_AUTH_TOKEN=[%s]\n' "${ANTHROPIC_API_KEY:-}" "${ANTHROPIC_AUTH_TOKEN:-}"
 } >> "$CLAUDE_CONFIG_DIR/invocations"
+
+# Like CLI 2.1.316, a key in the environment wins over any login, and is reported by name.
+source="${FAKE_KEY_SOURCE:-none}"
+[ -n "$ANTHROPIC_API_KEY" ] && source="${FAKE_KEY_SOURCE:-ANTHROPIC_API_KEY}"
 
 case "$1" in
   --help)
@@ -22,6 +27,9 @@ case "$1" in
       logged_out) echo '{"loggedIn":false,"authMethod":"none"}'; exit 1 ;;
       api_key) echo '{"loggedIn":true,"authMethod":"apiKey","apiProvider":"firstParty"}'; exit 0 ;;
       bedrock) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}'; exit 0 ;;
+      unreadable) echo 'not json'; exit 1 ;;
+      ok_key) echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}'; exit 0 ;;
+      other_key) echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"apiKeyHelper"}'; exit 0 ;;
       *) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'; exit 0 ;;
     esac ;;
 esac
@@ -33,9 +41,29 @@ for a in "$@"; do
   [ "$prev" = "--resume" ] && session="$a"
   prev="$a"
 done
-printf '{"type":"system","subtype":"init","session_id":"%s","apiKeySource":"%s"}\n' "$session" "${FAKE_KEY_SOURCE:-none}"
+[ "$FAKE_SCENARIO" = no_init ] || printf '{"type":"system","subtype":"init","session_id":"%s","apiKeySource":"%s"}\n' "$session" "$source"
 
 case "$FAKE_SCENARIO" in
+  # What the real CLI prints for each answer of the API, recorded from 2.1.316 offline.
+  key_401|key_403|key_credit|key_402|key_429|key_spend_limit)
+    case "$FAKE_SCENARIO" in
+      key_401) error=authentication_failed; status=401; text='Invalid API key · Fix external API key' ;;
+      key_403) error=authentication_failed; status=403; text='Failed to authenticate. API Error: 403 This organization has been disabled.' ;;
+      key_credit) error=billing_error; status=400; text='Credit balance is too low' ;;
+      key_402) error=unknown; status=402; text='API Error: 402 Your account has a billing issue.' ;;
+      key_429) error=rate_limit; status=429; text='API Error: Request rejected (429)' ;;
+      key_spend_limit) error=unknown; status=400; text='API Error: 400 You have reached your specified API usage limits.' ;;
+    esac
+    printf '{"type":"assistant","error":"%s","session_id":"%s","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$error" "$session" "$text"
+    printf '{"type":"result","subtype":"success","is_error":true,"api_error_status":%s,"result":"%s","total_cost_usd":0.5,"usage":{"input_tokens":40,"output_tokens":2},"session_id":"%s"}\n' "$status" "$text" "$session"
+    exit 1 ;;
+  no_init)
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$session"
+    exit 0 ;;
+  prints_key)
+    printf '{"type":"assistant","session_id":"%s","message":{"content":[{"type":"text","text":"it is %s"}]}}\n' "$session" "$ANTHROPIC_API_KEY"
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"it is %s","session_id":"%s"}\n' "$ANTHROPIC_API_KEY" "$session"
+    exit 0 ;;
   rate_limit)
     printf '{"type":"assistant","error":"rate_limit","session_id":"%s","message":{"content":[{"type":"text","text":"You have hit your limit"}]}}\n' "$session"
     printf '{"type":"result","subtype":"success","is_error":true,"result":"Claude usage limit reached","session_id":"%s"}\n' "$session"
@@ -45,7 +73,7 @@ case "$FAKE_SCENARIO" in
     printf '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your limit","session_id":"%s"}\n' "$session"
     exit 1 ;;
   usage)
-    printf '{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":3,"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":50,"output_tokens":7},"session_id":"%s"}\n' "$session"
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":3,"total_cost_usd":0.0125,"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":50,"output_tokens":7},"session_id":"%s"}\n' "$session"
     exit 0 ;;
   status_429)
     printf '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"overloaded","api_error_status":429,"session_id":"%s"}\n' "$session"

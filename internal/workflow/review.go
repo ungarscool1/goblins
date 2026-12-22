@@ -36,6 +36,10 @@ func (m *machine) onPublishDone(o *core.JobOutcome) {
 		m.t.HeadSHA = pr.HeadSHA
 	}
 	m.moveTo(core.StatePROpen, "pull request "+pr.Number+" open")
+	if m.t.Foreign() {
+		m.onForeignPublished()
+		return
+	}
 	if m.t.ReviewedKey == reviewKey(m.t.HeadSHA) {
 		m.startFinalValidation("this commit was already reviewed")
 		return
@@ -63,14 +67,9 @@ func (m *machine) onReviewDone(o *core.JobOutcome) {
 		Verdict: res.Result.Verdict, Findings: len(res.Result.Findings)}
 	m.t.ReviewedKey = reviewKey(sha)
 	m.t.CorrectionFeedback = ""
-	if m.t.Kind == core.TaskReviewOnly {
+	if m.t.Foreign() {
 		// Publishing the review was the whole job; what to do about it is the author's call.
-		m.t.CurrentJob = nil
-		if m.p.StopAtReport {
-			m.moveTo(core.StateCompleted, "review published")
-			return
-		}
-		m.moveTo(core.StateAwaitingReview, "review published")
+		m.onForeignReviewed(sha, res.Result.Verdict)
 		return
 	}
 	actionable := m.actionable(res.Result.Findings)
@@ -105,6 +104,10 @@ func (m *machine) correct(res core.ReviewResult, findings []core.ReviewFinding, 
 // sendBack queues a correction round from a source that a person can recognize.
 func (m *machine) sendBack(source, feedback string, findings []core.ReviewFinding, sha string) {
 	m.t.PendingReport = "" // it describes the commit being replaced
+	if m.t.Foreign() {
+		m.startFix(feedback, len(findings))
+		return
+	}
 	retry := ImplementPayload{Revision: m.t.DesignRevision, Hash: m.t.DesignHash,
 		ReviewFeedback: feedback}
 	if m.t.Approval == nil {

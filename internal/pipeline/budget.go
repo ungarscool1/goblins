@@ -50,6 +50,7 @@ func runOnce(ctx context.Context, jc scheduler.JobContext, stage Stage, req core
 			"the agent went over its budget of %d tool calls", stage.MaxToolCalls)
 	}
 	used(jc, res.Usage)
+	logCost(jc, res)
 	return res, err
 }
 

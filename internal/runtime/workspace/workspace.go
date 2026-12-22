@@ -267,15 +267,17 @@ func CommitSpec(name, image, volume string, labels map[string]string, id Identit
 	script := preamble + `
 cd /workspace/repo
 base=$(cat /workspace/.goblins-base)
+from=$base # what the change is measured from: the head, on somebody else's pull request
+if [ -f /workspace/.goblins-from ]; then from=$(cat /workspace/.goblins-from); fi
 ` + git + ` add -A
 if ! ` + git + ` diff --cached --quiet; then
   ` + git + ` commit -q --no-verify ` + signoff + ` -m "$GOBLINS_MESSAGE"
 fi
 head=$(` + git + ` rev-parse HEAD)
 changed=true
-[ "$head" = "$base" ] && changed=false
-files=$(` + git + ` diff --name-only "$base" "$head" | wc -l | tr -d ' ')
-paths=$(` + git + ` -c core.quotePath=false diff --name-only "$base" "$head" |
+[ "$head" = "$from" ] && changed=false
+files=$(` + git + ` diff --name-only "$from" "$head" | wc -l | tr -d ' ')
+paths=$(` + git + ` -c core.quotePath=false diff --name-only "$from" "$head" |
   head -n 1000 | base64 | tr -d '\n')
 mkdir -p /workspace/out
 ` + git + ` bundle create -q "/workspace/out/$head.tmp" "refs/heads/$GOBLINS_BRANCH" 2>/dev/null || true

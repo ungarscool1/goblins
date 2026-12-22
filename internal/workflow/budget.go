@@ -25,6 +25,7 @@ func (m *machine) count(o *core.JobOutcome) {
 func (m *machine) tidy() {
 	m.dropStaleDeployWait()
 	m.holdOverBudget()
+	m.tidyForeign()
 }
 
 // holdOverBudget keeps a task that used up its token budget from starting more agent work.

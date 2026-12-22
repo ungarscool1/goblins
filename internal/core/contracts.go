@@ -170,6 +170,9 @@ type AgentResult struct {
 	SessionID string
 	Output    string
 	Usage     AgentUsage
+	// EstimatedCostUSD is what the CLI thinks a run billed per token cost, from its own price
+	// list. It can differ from the bill, so it is only ever shown as an estimate.
+	EstimatedCostUSD float64
 }
 
 // AgentUsage is what a run reported using. It is zero when the CLI does not say, and is never
@@ -389,12 +392,14 @@ type VolumeLister interface {
 
 // ReviewRequest asks for an independent review of a pull request at one exact commit.
 // The workspace fields are set only for providers advertising CapReviewWorkspace: a
-// read-only checkout of HeadSHA, and the diff against the base as data.
+// read-only checkout of HeadSHA, the tip of the base branch it was fetched with, and the diff
+// against the base as data, which is cut off when it is long.
 type ReviewRequest struct {
 	IdempotencyKey string
 	Repo           RepoRef
 	PullRequest    PullRequest
 	HeadSHA        string
+	BaseSHA        string
 	Design         string
 	Diff           string
 	Runtime        ExecutionRuntime

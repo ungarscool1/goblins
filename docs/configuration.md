@@ -40,6 +40,11 @@ it with `tracker_container` on the project. Event sources that list what they se
 GitHub's `repositories` or Jira's `projects`, are only routed and polled for those. See
 [jira.md](jira.md).
 
+## External providers
+
+An instance of `type: external` is a program of yours, named by absolute path in this file and nowhere
+else. See [external-providers.md](external-providers.md).
+
 ## Operator console
 
 `console` turns on the web console and its API, on a port of their own, with a token per
@@ -53,9 +58,23 @@ implementer's agent on its default model. To use something cheaper, set `stages.
 be on the implementer's runtime. If that run fails, the pull request still goes out, described from the
 approved design instead.
 
+## Who pays for an agent
+
+`billing_mode` in an agent's `options` says who pays for its runs:
+
+| Value | Meaning |
+| --- | --- |
+| `subscription` | A plan someone logged in with. The default for `claude-cli`, and the only mode of `codex-cli`, which has no such option |
+| `api_key` | An API key, billed per token. `claude-cli` only, with `api_key_env` or `api_key_file` ([claude.md](claude.md#using-an-api-key)) |
+
+No error ever moves work from one to the other. That is why `stages.reviewers`, where each agent takes
+over when those before it are unavailable, cannot mix them: such a configuration is refused at startup.
+`goblins doctor`, the startup log and the console show each agent's billing.
+
 ## Usage limits and budgets
 
-Goblins runs on subscriptions, so it works from what a CLI reports and never estimates what is left.
+Goblins runs on subscriptions by default, so it works from what a CLI reports and never estimates what
+is left.
 
 When an agent reports a usage limit, a rate limit or a lost login, the task pauses with its job, session and
 branch intact, and everything else queued on that agent's account waits too. Other accounts keep
@@ -82,7 +101,9 @@ implementer's agent and runtime. Without it, the implementer's settings apply.
 
 Concurrency stays per account, with `max_concurrent` on an agent. Among jobs of equal priority, the
 project running the fewest goes first. A project that does not name an agent never runs it. What each
-run reports using is kept in its transcript.
+run reports using is kept in its transcript. With `billing_mode: api_key`, that includes failed
+runs, and the CLI's estimate of the cost. None of these settings is a spending cap: set one in the
+provider's console.
 
 ## Comment layout
 
@@ -203,11 +224,27 @@ the ticket or the implementer. A manifest may
 name them only with `manifest_secrets: true`. They are the one kind of credential a sandbox may hold
 ([ADR 0008](adr/0008-runner-and-sandbox.md)); agents and production credentials never reach a check.
 
+## Commands on other people's pull requests
+
+`policy.pull_request_commands` lets people with access ask for a review of, or a fix on, a pull request
+somebody else wrote. Everything is off by default, and `review` and `fix` are separate gates.
+`review_pull_requests` turns on neither. `fix` requires `validation`. See
+[pull-request-commands.md](pull-request-commands.md).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `handle` | none | The account commands are addressed to. Required when a gate is on |
+| `review` | `false` | Allow `@<handle> review` |
+| `fix` | `false` | Allow `@<handle> fix`, which pushes to the pull request's own branch |
+| `min_review_permission` | `write` | Least access for `review`: `write` or `admin` |
+| `min_fix_permission` | `write` | Least access for `fix`: `write` or `admin` |
+
 ## Skipping checks is an explicit choice
 
 A project must name a `validation`, or set `policy.allow_unvalidated_draft_pr: true`. It must
 name a `review` or list `stages.reviewers`, or set `policy.allow_skipped_review: true`. Without these, the configuration
-is refused at startup, and a task that still reaches such a step blocks.
+is refused at startup, and a task that still reaches such a step blocks. A `review` that only advises,
+such as [`pr-lens`](pr-lens.md), does not count as one.
 
 With the opt-in, the step reports `skipped`, never a pass: the commit is not recorded as
 validated, and the status comment says that nothing was tested. Use these only when a person

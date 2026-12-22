@@ -182,12 +182,12 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 	if err != nil {
 		return nil, err
 	}
-	reviewers := pr.reviewers()
-	if len(reviewers) == 0 {
-		if !pr.AllowSkippedReview {
-			return nil, core.Errorf(core.KindForbidden, "pipeline.review",
-				"this project configures no reviewer and does not allow skipping review")
-		}
+	reviewers := pr.independent()
+	if len(reviewers) == 0 && !pr.AllowSkippedReview {
+		return nil, core.Errorf(core.KindForbidden, "pipeline.review",
+			"this project configures no reviewer and does not allow skipping review")
+	}
+	if len(pr.reviewers()) == 0 {
 		return workflow.ReviewResult{Result: core.ReviewResult{Verdict: core.VerdictSkipped,
 			Summary: "no independent reviewer is configured"}}, nil
 	}
@@ -210,55 +210,76 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 	}
 	req := core.ReviewRequest{Repo: pr.Repo, PullRequest: *jc.Task.PullRequest, HeadSHA: sha,
 		Design: design, Labels: p.labels(jc)}
-	if slices.ContainsFunc(reviewers,
-		func(r core.ReviewProvider) bool { return r.Info().Has(core.CapReviewWorkspace) }) {
+	advise := len(pr.advisers()) > 0
+	if advise || slices.ContainsFunc(reviewers, wantsWorkspace) {
 		if err := p.reviewCheckout(ctx, jc, pr, sha, &req); err != nil {
+			if slices.ContainsFunc(reviewers, wantsWorkspace) {
+				return nil, err
+			}
+			jc.Log("system", "no checkout to advise on: "+core.UserMessage(err))
+			advise = false
+		}
+	}
+	// Advice comes first: it is cached by commit, while a review that is lost to a retry is paid
+	// for again.
+	var advice core.ReviewResult
+	if advise {
+		advice = p.advice(ctx, jc, pr, req)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, core.Wrap(core.KindCancelled, "pipeline.review", err)
+	}
+	res, err := p.independentReview(ctx, jc, pr, reviewers, req)
+	if err != nil {
+		return nil, err
+	}
+	all, post := withAdvice(res, advice)
+	// On Goblins' own pull request, a review that found nothing goes into the status comment
+	// rather than on the pull request. Reviewing someone else's is the whole job, so it posts.
+	quiet := jc.Task.Kind == core.TaskIssue || post.Verdict == core.VerdictSkipped
+	if len(post.Findings) > 0 || !quiet {
+		if err := p.publishReview(ctx, jc, pr, sha, req.Diff, post); err != nil {
 			return nil, err
 		}
 	}
+	return workflow.ReviewResult{SHA: sha, Result: all}, nil
+}
+
+func wantsWorkspace(r core.ReviewProvider) bool { return r.Info().Has(core.CapReviewWorkspace) }
+
+// independentReview asks reviewers in turn until one can do it. With none left, the review is
+// skipped if the project accepts that.
+func (p *Pipeline) independentReview(ctx context.Context, jc scheduler.JobContext, pr *Project,
+	reviewers []core.ReviewProvider, req core.ReviewRequest) (core.ReviewResult, error) {
 	lastAttempt := jc.Job.MaxAttempts > 0 && jc.Job.Attempt >= jc.Job.MaxAttempts
-	var res core.ReviewResult
 	var firstErr error
 	var failed []string
-	reviewed := false
 	for i, r := range reviewers {
-		req.IdempotencyKey = fmt.Sprintf("%s/review/%s/%s/%s", jc.Task.ID, sha,
+		req.IdempotencyKey = fmt.Sprintf("%s/review/%s/%s/%s", jc.Task.ID, req.HeadSHA,
 			workflow.ReviewPromptVersion, r.Info().Name)
 		req.WorkloadName = workloadName(jc, "review-"+strconv.Itoa(i))
-		res, err = r.Review(ctx, req)
+		res, err := r.Review(ctx, req)
 		used(jc, res.Usage)
 		if err == nil {
 			res.Provider = cmp.Or(res.Provider, r.Info().Name)
-			reviewed = true
-			break
+			return res, nil
 		}
 		if !unavailable(err, lastAttempt) {
-			return nil, err
+			return core.ReviewResult{}, err
 		}
 		jc.Log("system", fmt.Sprintf("reviewer %s is unavailable: %s", r.Info().Name,
 			core.UserMessage(err)))
 		failed = append(failed, r.Info().Name+": "+core.UserMessage(err))
-		if firstErr == nil {
-			firstErr = err
-		}
+		firstErr = cmp.Or(firstErr, err)
 	}
-	if !reviewed {
-		if !pr.AllowSkippedReview {
-			return nil, firstErr
-		}
-		return workflow.ReviewResult{SHA: sha,
-			Result: core.ReviewResult{Verdict: core.VerdictSkipped,
-				Summary: "no reviewer was available (" + strings.Join(failed, "; ") + ")"}}, nil
+	if !pr.AllowSkippedReview {
+		return core.ReviewResult{}, firstErr
 	}
-	// On Goblins' own pull request, a review that found nothing goes into the status comment
-	// rather than on the pull request. Reviewing someone else's is the whole job, so it posts.
-	quiet := len(res.Findings) == 0 && jc.Task.Kind == core.TaskIssue
-	if res.Verdict != core.VerdictSkipped && !res.Published && !quiet {
-		if err := p.publishReview(ctx, jc, pr, sha, req.Diff, res); err != nil {
-			return nil, err
-		}
+	why := "no independent reviewer is configured"
+	if len(failed) > 0 {
+		why = "no reviewer was available (" + strings.Join(failed, "; ") + ")"
 	}
-	return workflow.ReviewResult{SHA: sha, Result: res}, nil
+	return core.ReviewResult{Verdict: core.VerdictSkipped, Summary: why}, nil
 }
 
 // reviewCheckout prepares a pinned checkout on the review volume, then reads the diff with no
@@ -266,12 +287,12 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 func (p *Pipeline) reviewCheckout(ctx context.Context, jc scheduler.JobContext, pr *Project,
 	sha string, req *core.ReviewRequest) error {
 	pull := jc.Task.PullRequest
-	diff, err := p.pinnedDiff(ctx, jc, pr, workspace.ReviewTarget{BaseBranch: pull.Base,
+	base, diff, err := p.pinnedDiff(ctx, jc, pr, workspace.ReviewTarget{BaseBranch: pull.Base,
 		HeadBranch: pull.Head, FetchRef: pull.FetchRef, SHA: sha})
 	if err != nil {
 		return err
 	}
-	req.Diff = diff
+	req.BaseSHA, req.Diff = base, diff
 	req.Runtime = pr.Implementer.Runtime
 	req.Workspace = p.pinnedMount(jc.Task)
 	req.WorkDir = workspace.RepoDir
@@ -283,42 +304,43 @@ func (p *Pipeline) pinnedMount(task core.Task) core.Mount {
 }
 
 // pinnedDiff fetches one exact commit into a volume no agent has written to, and reads what it
-// changes with no credentials and no network.
+// changes with no credentials and no network. It also returns the base branch's tip.
 func (p *Pipeline) pinnedDiff(ctx context.Context, jc scheduler.JobContext, pr *Project,
-	target workspace.ReviewTarget) (string, error) {
+	target workspace.ReviewTarget) (base, diff string, err error) {
 	runtime := pr.Implementer.Runtime
 	volume := p.volume(jc.Task, "review")
 	if err := runtime.EnsureVolume(ctx, volume,
 		map[string]string{scheduler.LabelInstallation: p.Installation,
 			scheduler.LabelTask: jc.Task.ID}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	access, err := pr.SCM.GitAccess(ctx, pr.Repo, false)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	spec, err := workspace.ReviewPrepareSpec(workloadName(jc, "review-fetch"), gitImage(pr), volume,
 		p.labels(jc), access, target)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if _, _, err := runStep(ctx, runtime, spec); err != nil {
-		return "", err
+	prepared, _, err := runStep(ctx, runtime, spec)
+	if err != nil {
+		return "", "", err
 	}
 	spec, err = workspace.DiffSpec(workloadName(jc, "review-diff"), gitImage(pr), volume,
 		p.labels(jc), target.SHA, maxDiffBytes+1)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	diff, err := rt.RunToCompletion(ctx, runtime, spec)
+	out, err := rt.RunToCompletion(ctx, runtime, spec)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if diff.Status.Phase != core.WorkloadSucceeded {
-		return "", core.Errorf(core.KindTransient, "pipeline.review",
-			"reading the diff of the pull request failed (exit %d)", diff.Status.ExitCode)
+	if out.Status.Phase != core.WorkloadSucceeded {
+		return "", "", core.Errorf(core.KindTransient, "pipeline.review",
+			"reading the diff of the pull request failed (exit %d)", out.Status.ExitCode)
 	}
-	return strings.ToValidUTF8(diff.Stdout, "\uFFFD"), nil
+	return prepared.BaseSHA, strings.ToValidUTF8(out.Stdout, "\uFFFD"), nil
 }
 
 // publishReview posts a review once per commit and prompt version. It is always published

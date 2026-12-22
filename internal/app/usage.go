@@ -11,8 +11,9 @@ import (
 
 // meteredAgent counts what every run of an agent reported using, whichever stage ran it:
 // planning, implementing, triage, describing and reviewing alike, a fallback model's run as
-// its own, and a run that failed part way. Nothing is estimated: a CLI that reports no usage
-// adds only to the run count. Labels come from the configuration, never from a ticket.
+// its own, and a run that failed part way. Goblins estimates nothing: a CLI that reports no
+// usage adds only to the run count, and a cost is the CLI's own estimate, named as one.
+// Labels come from the configuration, never from a ticket.
 type meteredAgent struct {
 	core.AgentProvider
 	name    string
@@ -47,5 +48,8 @@ func (a meteredAgent) Run(ctx context.Context, req core.AgentRequest,
 	tokens("input", res.Usage.InputTokens)
 	tokens("output", res.Usage.OutputTokens)
 	a.metrics.Add("goblins_agent_turns_total", l, float64(res.Usage.Turns))
+	if res.EstimatedCostUSD > 0 {
+		a.metrics.Add("goblins_agent_estimated_cost_usd_total", l, res.EstimatedCostUSD)
+	}
 	return res, err
 }

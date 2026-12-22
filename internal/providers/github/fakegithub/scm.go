@@ -11,8 +11,9 @@ import (
 )
 
 type gitRef struct {
-	Ref string `json:"ref"`
-	SHA string `json:"sha"`
+	Ref  string   `json:"ref"`
+	SHA  string   `json:"sha"`
+	Repo *refRepo `json:"repo"`
 }
 
 // PullRequest mirrors the REST representation.
@@ -167,7 +168,7 @@ func (s *Server) routePulls(w http.ResponseWriter, r *http.Request, repo string,
 			}
 		}
 		st.nextNum++
-		p := &PullRequest{Number: st.nextNum, ID: s.nextID(), Title: b.Title, Body: b.Body, State: "open", Draft: b.Draft, User: BotUser, Head: gitRef{Ref: b.Head, SHA: sha}, Base: gitRef{Ref: b.Base, SHA: baseSHA},
+		p := &PullRequest{Number: st.nextNum, ID: s.nextID(), Title: b.Title, Body: b.Body, State: "open", Draft: b.Draft, User: BotUser, Head: ref(repo, b.Head, sha), Base: ref(repo, b.Base, baseSHA),
 			HTMLURL: fmt.Sprintf("https://github.example/%s/pull/%d", repo, st.nextNum), UpdatedAt: now}
 		st.pulls[p.Number] = p
 		writeJSON(w, 201, p)
@@ -178,7 +179,9 @@ func (s *Server) routePulls(w http.ResponseWriter, r *http.Request, repo string,
 			fail(w, 404, "no pull request")
 			return
 		}
-		p.Head.SHA, _ = s.branch(repo, st, p.Head.Ref)
+		if p.Head.Repo != nil && p.Head.Repo.FullName == repo {
+			p.Head.SHA, _ = s.branch(repo, st, p.Head.Ref)
+		}
 		switch {
 		case len(seg) == 2 && r.Method == http.MethodGet:
 			writeJSON(w, 200, p)
