@@ -24,20 +24,20 @@ OpenCode gets no shell and no internet here, so this needs a route of its own (s
 
 **Attackers:** anyone who can write on a ticket, anyone who can get content into the repository,
 and the model once either has injected it. As in [threat-model.md](../threat-model.md), the host,
-the model provider and OpenCode's publisher are trusted, though OpenCode's code may have bugs.
+the model provider and OpenCode's publisher are trusted, and so are a Kubernetes cluster and its
+administrators, though OpenCode's code may have bugs.
 
 | Asset | Worst case | Wanted outcome |
 | --- | --- | --- |
 | Billable API key | Copied and used elsewhere | Not present in the workload, so not readable by anything in it |
 | The operator's money | A run spends without limit | Bounded per run by Goblins, and by a cap at the provider |
-| Workspace contents | Sent to an attacker | Without a research route, only the configured model provider receives them. With one, so can the hosts the operator listed for that project |
+| Workspace contents | Sent to an attacker | Without a research route, only the configured model provider receives them. With one, so can the hosts the operator listed for that project. On Kubernetes, both also need the operator to add no wider policy |
 | Other projects, logins, sockets | Read by this run | Never mounted |
 
 **Not prevented:** the configured provider sees the workspace, an injected model can write bad
 code into the draft, and a compromised run can spend up to its own limit. If a project has a
 research route, a compromised run can also send the workspace to any host on that project's list.
-On Kubernetes, a network policy that Goblins cannot recognize could open another way out (section
-2).
+On Kubernetes, a network policy that an administrator adds can open another way out (section 2).
 
 ## Decision
 
@@ -83,7 +83,7 @@ The gateway and the research proxy resolve names themselves, outside the workloa
 | --- | --- | --- |
 | Network | Internal networks only. A run that would also join a normal one is refused | A policy with one rule per allowed port, and no DNS rule |
 | Names | `ExtraHosts`, and `127.0.0.1` as upstream resolver. Docker's own resolver still answers for containers on the same network, and forwards nothing from an internal one | `hostAliases`, and `dnsPolicy: None` with `127.0.0.1` |
-| The host | Networks use `isolated` as gateway mode for both IPv4 and IPv6. On a plain internal network, we reached a service on the host through the bridge's address, and isolating only IPv4 left it reachable over IPv6 | Closed by the policy |
+| The host | Networks use `isolated` as gateway mode for both IPv4 and IPv6. On a plain internal network, we reached a service on the host through the bridge's address, and isolating only IPv4 left it reachable over IPv6 | Closed by Goblins' policy, unless another one allows it |
 | In force | Before the container starts | Only after the pod starts, so a guard is needed |
 
 This needs Docker Engine 28 or later, checked at startup. `isolated` appeared there, and some
@@ -103,39 +103,22 @@ succeeds. It needs three passes in a row where:
 After 60 seconds without that, it exits with an error, the pod never starts OpenCode, and the run
 is refused.
 
-**No other policy may apply.** Kubernetes policies add up: a pod may do whatever any policy
-selecting it allows, and the guard cannot see that. When we added a policy allowing HTTPS
-anywhere, the guard still passed and the pod reached the outside. So the runtime lists policies
-itself, and refuses the run unless:
+**What Goblins guarantees on Kubernetes, and what it does not.** Before OpenCode starts, the
+policy it needs exists, is exactly the one expected, and is in force. Otherwise the run is
+refused. The `research` network gets the same check and guard, with the proxy in the gateway's
+place.
 
-- the `model` policy is exactly the one expected;
-- no other `NetworkPolicy` in the namespace selects the pod and allows anything. One that only
-  denies is harmless, and a selector the runtime does not understand counts as selecting the pod;
-- no policy of another kind exists, in the namespace or cluster-wide. Goblins does not interpret
-  those, so any one refuses the run, even if it only denies or selects other pods.
+Goblins does not guarantee that nobody added another rule. Kubernetes policies add up, so a pod
+may do whatever any policy selecting it allows, and the guard cannot see that. **The operator is
+responsible for the cluster's other policies**, as for the Docker host.
 
-**Finding the other kinds.** Goblins asks the API server for every resource it serves, and treats
-any whose name ends in `networkpolicies` as a policy. That covers Cilium, Calico, Kubernetes' own
-cluster-wide policies, and new kinds named the same way. An API that is served but empty is
-accepted, as fresh installs of Cilium and Calico are. If the server's list is incomplete, or a
-kind cannot be read, the run is refused.
+As a help, not a protection, `goblins doctor` and the log name any other `NetworkPolicy` in the
+namespace that selects these pods and allows something. The run goes on. This needs the right to
+`list` network policies there. Cilium, Calico and cluster-wide policies are not inspected.
 
-Any account may read the list of resources by default. Reading the policies takes a cluster role
-that can only `list` the known kinds. Calico serves its policies twice, and Goblins reads the
-underlying `crd.projectcalico.org`, as the other has permissions of its own.
-
-All this is checked before creating the pod, then each time Goblins polls the run. If a check
-fails during a run, the run is stopped and its result discarded. Data could leave between a change
-and the next poll. Only someone administering the cluster can make that change, and the host is
-trusted here, so this protects against mistakes rather than attackers.
-
-**What it cannot see:** a policy kind with another name, or policies a plugin keeps outside the
-Kubernetes API. This risk remains, and the guard does not make up for it.
-
-The `research` network gets the same guard and checks, with the proxy in the gateway's place.
-
-A runtime that cannot enforce all this does not advertise the capability, and the run is refused.
-The workload stays `credentialed` (ADR 0008): it holds a run token and never runs repository code.
+A runtime that cannot enforce its own part does not advertise the capability, and the run is
+refused. The workload stays `credentialed` (ADR 0008): it holds a run token and never runs
+repository code.
 
 ### 3. Research goes through a separate worker
 
@@ -262,8 +245,8 @@ nothing.
 | Key cannot be read | Separate process and container | Holds |
 | Allowed models | Gateway | Holds |
 | Spend per run | Gateway | Holds as far as the provider reports usage correctly (section 6). Otherwise best effort, and only the cap at the provider holds |
-| No destination but the gateway, DNS included | Docker or Kubernetes network, the guard, and the check for other policies | Without a research route: on Docker, holds, except that runs share a network, so a compromised one could pass data through another compromised one. On Kubernetes, holds **unless a policy Goblins cannot recognize** allows more (section 2) |
-| With a research route: only that project's hosts, on ports 80 and 443 | The worker's network and the research proxy | Limits **where** data goes, with the same exception on Kubernetes. It does not stop data from going there |
+| No destination but the gateway, DNS included | Docker or Kubernetes network, and the guard | Without a research route: on Docker, holds, except that runs share a network, so a compromised one could pass data through another compromised one. On Kubernetes, **depends on the operator's cluster**: Goblins' own policy is in force, but another one can allow more (section 2) |
+| With a research route: only that project's hosts, on ports 80 and 443 | The worker's network and the research proxy | Limits **where** data goes, and on Kubernetes depends on the operator's cluster in the same way. It does not stop data from going there |
 | No other project, login or socket | Goblins' workload specification, the runtime | Holds |
 | Planner and reviewer cannot write | Read-only mount | Holds |
 | Implementer has no shell, plugins or other MCP servers | OpenCode's policies | **Fails**; the rows above limit the damage |
@@ -366,8 +349,8 @@ There is no override. The run is refused if:
 
 - the gateway is unreachable or rejects the token;
 - the runtime lacks the `model` network, or its guard does not succeed;
-- on Kubernetes, another policy applies, a policy of a kind Goblins does not interpret exists, or
-  the check for them cannot complete;
+- on Kubernetes, Goblins' own policy is missing or differs from the expected one. Other policies
+  only cause a warning;
 - the project has a research route and the worker, its proxy or the `research` network is not
   ready;
 - the version or protocol differs from the pinned one, the current model is not the requested one,
@@ -446,14 +429,10 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
   query stayed inside. No name may appear, and a control container must make its own appear.
 - **Policy window, on Kubernetes:** a pod that probes from its first instant reaches nothing
   forbidden. With the policy missing, replaced by another, or not enforced, OpenCode never starts.
-- **Other policies, on Kubernetes,** for `model` and `research` pods alike: with a second policy
-  that allows HTTPS anywhere, or one single address, the run is refused, for every form of
-  selector. Added during a run, it stops the run. A `NetworkPolicy` that only denies, or selects
-  other pods, changes nothing.
-- **Other policy kinds, on Kubernetes:** one policy opening a single address, through Cilium's,
-  Calico's or Kubernetes' cluster-wide API, or through an unknown kind ending in
-  `networkpolicies`, is refused. So are a kind that cannot be read and an API server whose list is
-  incomplete. The same APIs, served but empty, are accepted.
+- **Goblins' own policies, on Kubernetes:** a missing or altered `model` or `research` policy
+  refuses the run. Another `NetworkPolicy` that selects these pods and allows something is named
+  in `goblins doctor` and the log, for every form of selector, and the run goes on. One that only
+  denies, or selects other pods, causes no warning.
 - **Trust:** a sandbox with a provider key, SCM token, run token, arbitrary secret or login volume
   is still refused, on the `research` network too. A grant is refused on any other workload, and
   never appears in logs, the pod's definition or stored state. The existing trust tests pass
@@ -478,20 +457,22 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
 
 1. Done in PR #89: `billing_mode` and the reviewer list rule.
 2. `goblins model-gateway`: tokens, injection, reservations, the canary port, and its tests.
-3. The `model` network policy on Docker and Kubernetes, without DNS, with the guard, the check for
-   other policies, and Compose and Helm support. Isolated bridges are added to today's internal
-   networks by [PR #91](https://github.com/ungarscool1/goblins/pull/91), still open. There, an
-   older engine only gets a warning. Here it is refused.
+3. The `model` network policy on Docker and Kubernetes, without DNS, with the guard, the
+   exact-match check, the warning about other policies, and Compose and Helm support. [PR
+   #91](https://github.com/ungarscool1/goblins/pull/91), still open, isolates the bridges of
+   today's internal networks. There, an older engine only gets a warning. Here it is refused.
 4. The OpenCode image and ACP driver, tested against a fake ACP server.
-5. The adversarial suite against the pinned OpenCode, in CI, with a k3s job for the policy window
-   and other policies. It adds this design's limits to `docs/threat-model.md`.
+5. The adversarial suite against the pinned OpenCode, in CI, with a k3s job for the policy window.
+   It adds this design's limits to `docs/threat-model.md`.
 6. The `opencode` adapter, registered only here, with the contract tests.
 7. The research proxy: signed per-project lists and port 80.
 8. The research worker: the grant and its checks in `internal/core`, its MCP server, an example
    image, the `research` network policy, and starting, finding and removing a second workload per
    run. It updates ADR 0008 and `docs/threat-model.md`, so the grant is recorded next to the
    sandbox rule.
-9. Documentation and ADR 0002, then a real smoke test, run by an operator with their own key.
+9. Documentation and ADR 0002, then a real smoke test, run by an operator with their own key. The
+   documentation tells Kubernetes operators to check which policies of any kind, cluster-wide ones
+   included, select the workload namespace, and preferably to use that namespace for Goblins only.
 
 Steps 7 and 8 can come after 6: OpenCode is usable without research, but not for a project that
 needs it.
@@ -502,10 +483,8 @@ needs it.
 - Operators using OpenCode run one more process, and two with a research route, plus a worker
   container during each run. Others change nothing.
 - OpenCode needs Docker Engine 28 or later. Other agents do not.
-- On Kubernetes, OpenCode cannot run at first on clusters with any cluster-wide policy, even one
-  that only denies, or with a Cilium or Calico policy in the workload namespace. Supporting them
-  needs Goblins to interpret each kind, or to read the rules the plugin computed for the pod.
-  Docker and the other agents are not affected.
+- On Kubernetes, limiting where OpenCode can send data takes both Goblins' policy and an operator
+  who adds none that allows more.
 - A research route is a real way out for workspace contents. Operators choose it per project, and
   its list needs the same care as a credential.
 - Tools the worker lacks need a new image: the operator maintains it.
@@ -528,19 +507,15 @@ New, from the review:
    host reachable.
 5. **One request at a time and 8,192 output tokens per request** as defaults? *Recommended*, to
    adjust after the first real runs.
-6. **Refuse Kubernetes clusters holding policies Goblins cannot interpret?** *Recommended.*
-   Refusing as soon as such an API is served is stricter, but excludes every Cilium and Calico
-   cluster, even with no policy in it. The other way is to accept these clusters on the operator's
-   word, and no longer claim that the network is limited there.
 
 Still open:
 
-7. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
+6. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
    alternative, as in the issue's example, is one file and a wider exposure.
-8. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
-9. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
+7. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
+8. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
    demand.
-10. **`max_run_tokens` required, with no default?** *Recommended.*
+9. **`max_run_tokens` required, with no default?** *Recommended.*
 
 ## Evidence
 
@@ -568,10 +543,7 @@ same day. npm's `opencode-ai` package is still version 1, whose configuration di
 | 4 of 4 guarded pods reached only the gateway, by hosts entry, and none of their names reached the cluster's DNS | Run |
 | With no policy, or a policy denying everything, the guard failed and the main container never started | Run |
 | With an extra policy allowing HTTPS anywhere, the guard passed and the pod reached the outside, also when the policy was added during a run | Run |
-| Fresh installs of Cilium 1.20.6 and Calico 3.33.1 serve their policy APIs with no policy in them | Run |
-| One policy in Cilium's or Calico's own API opened a single outside address, despite the `model` policy. The check refused it | Run |
-| The check also refused a kind it could not read, such as through Calico's second API, and a broken API group. It accepted an empty `ClusterNetworkPolicy` API | Run |
-| Any authenticated account may read the list of served resources | Run, source |
+| One policy in Cilium's or Calico's own API opened a single outside address, despite the `model` policy | Run, with Cilium 1.20.6 and Calico 3.33.1 |
 | Listing policies found the extra one in each case, for every selector form, and accepted one that only denies | Run, on the cluster's policies |
 | Kubernetes policies are additive | Docs |
 | A typed grant in a copy of `internal/core`: 13 wrong uses refused, other packages could not build one, and the existing trust and runtime tests passed | Run |
@@ -601,8 +573,7 @@ same day. npm's `opencode-ai` package is still version 1, whose configuration di
 - The guard on network plugins other than k3s's own, and its behavior if a node's rules are
   rebuilt later.
 - Docker engines older than 29.8.0, and IPv6 on Kubernetes.
-- Managed clusters, which may come with policies of their own, and policy kinds of other plugins.
-- Stopping a run when a policy appears.
+- Managed clusters, which may come with policies of their own.
 - Real AWS documentation pages through the proxy, which may need more hosts than the example
   lists.
 - How far the input estimate is from a real provider's count, and whether each provider counts
