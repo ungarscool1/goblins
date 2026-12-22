@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
+	"github.com/ungarscool1/goblins/internal/netguard"
 	"github.com/ungarscool1/goblins/internal/observability"
 )
 
@@ -41,8 +41,9 @@ type Options struct {
 
 // Proxy implements http.Handler for CONNECT requests only.
 type Proxy struct {
-	o     Options
-	slots chan struct{}
+	o      Options
+	dialer netguard.Dialer
+	slots  chan struct{}
 }
 
 // New returns a proxy. An empty allow-list is accepted and allows nothing.
@@ -58,18 +59,11 @@ func New(o Options) (*Proxy, error) {
 	if o.MaxConns <= 0 {
 		o.MaxConns = 256
 	}
-	if o.Lookup == nil {
-		o.Lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		}
-	}
-	if o.Dialer == nil {
-		o.Dialer = &net.Dialer{Timeout: 10 * time.Second}
-	}
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Proxy{o: o, slots: make(chan struct{}, o.MaxConns)}, nil
+	return &Proxy{o: o, slots: make(chan struct{}, o.MaxConns), dialer: netguard.Dialer{
+		AllowPrivate: o.AllowPrivate, Lookup: o.Lookup, Net: o.Dialer}}, nil
 }
 
 func validPattern(h string) bool {
@@ -131,9 +125,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, r.Host, "too many tunnels", http.StatusServiceUnavailable)
 		return
 	}
-	upstream, err := p.dial(r.Context(), host, port)
+	upstream, err := p.dialer.Dial(r.Context(), host, port)
 	if err != nil {
-		var refused refusal
+		var refused netguard.Refusal
 		if errors.As(err, &refused) {
 			p.deny(w, r.Host, err.Error(), http.StatusBadGateway)
 			return
@@ -160,83 +154,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.o.Metrics.Inc("goblins_egress_tunnels_total", observability.Labels{"outcome", "allowed"})
 	p.o.Log.Info("egress allowed", "host", host, "port", port)
 	splice(client, buf, upstream)
-}
-
-// dial resolves the host and connects to an address it checked, never to the name again, so
-// a second DNS answer cannot change where the tunnel goes.
-func (p *Proxy) dial(ctx context.Context, host string, port int) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	addrs, err := p.o.Lookup(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		return nil, errors.New("cannot resolve the destination: " + errText(err))
-	}
-	for _, a := range addrs {
-		if !p.o.AllowPrivate && !public(a) {
-			return nil, refusal{"the destination resolves to a private address"}
-		}
-	}
-	// IPv4 first, each address briefly: a host with no IPv6 route must not spend the client's
-	// patience on an address it cannot reach.
-	slices.SortStableFunc(addrs, func(a, b netip.Addr) int {
-		return boolInt(a.Unmap().Is6()) - boolInt(b.Unmap().Is6())
-	})
-	var last error
-	for _, a := range addrs {
-		actx, stop := context.WithTimeout(ctx, 3*time.Second)
-		c, err := p.o.Dialer.DialContext(actx, "tcp", netip.AddrPortFrom(a.Unmap(),
-			uint16(port)).String())
-		stop()
-		if err == nil {
-			return c, nil
-		}
-		last = err
-	}
-	return nil, errors.New("cannot connect to the destination: " + errText(last))
-}
-
-// refusal is a destination the policy refuses, as opposed to one that cannot be reached.
-type refusal struct{ why string }
-
-func (r refusal) Error() string { return r.why }
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func errText(err error) string {
-	if err == nil {
-		return "no address"
-	}
-	return err.Error()
-}
-
-// public reports whether an address is on the public internet: not loopback, private,
-// link-local (which holds cloud metadata services), shared, multicast or unspecified.
-func public(a netip.Addr) bool {
-	a = a.Unmap()
-	if a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
-		a.IsMulticast() || a.IsUnspecified() || a.IsInterfaceLocalMulticast() {
-		return false
-	}
-	for _, p := range nonPublic {
-		if p.Contains(a) {
-			return false
-		}
-	}
-	return true
-}
-
-var nonPublic = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT, also used inside clusters
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can map back to private IPv4
 }
 
 func (p *Proxy) deny(w http.ResponseWriter, target, why string, code int) {

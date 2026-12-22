@@ -39,6 +39,8 @@ Usage:
   goblins healthcheck [--url URL]            Probe a running instance (container health)
   goblins egress-proxy [--listen ADDR] [--allow HOSTS]
                                              Proxy HTTPS for workloads to listed hosts only
+  goblins model-gateway --config FILE [--listen ADDR] [--canary-listen ADDR]
+                                             Hold model API keys for agents that must not
   goblins version                            Print the version
 `
 
@@ -179,6 +181,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return healthcheck(ctx, args[1:], stderr)
 	case "egress-proxy":
 		return egressProxy(ctx, args[1:], stderr)
+	case "model-gateway":
+		return modelGateway(ctx, args[1:], stderr)
 	case "environments":
 		return environments(ctx, args[1:], stdout, stderr)
 	case "memory":

@@ -58,6 +58,7 @@ orchestrator can run anywhere that can reach an engine, and nothing assumes they
 | Jira                       | `internal/providers/jira`   | [jira.md](jira.md)         |
 | Claude CLI                 | `internal/providers/claude` | [claude.md](claude.md)     |
 | External providers         | `internal/providers/external`, `sdk` | [external-providers.md](external-providers.md) |
+| Model gateway, not used yet | `internal/gateway`, `internal/runtoken` | [model-gateway.md](model-gateway.md) |
 | Docker and workspaces      | `internal/runtime`      | [docker-runtime.md](docker-runtime.md) |
 | Kubernetes and Helm        | `internal/runtime/kubernetes`, `deploy/helm` | [kubernetes.md](kubernetes.md) |
 | Development environments   | `internal/providers/environment`, `internal/pipeline/environment.go` | [environments.md](environments.md) |

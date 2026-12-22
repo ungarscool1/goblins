@@ -9,6 +9,7 @@ it protects, how, and what it does not.
 | ------------------------ | ---------------------------------- | ---------------------------------- |
 | Agent subscription login | Agent config volume, or env token  | Use of your account and its usage  |
 | Model API key, only with `billing_mode: api_key` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
+| API keys of the [model gateway](model-gateway.md), if you run it | The gateway's process only | As above. No agent uses the gateway yet |
 | GitHub App private key   | Orchestrator only                  | Access to all installed repositories |
 | Installation tokens      | Orchestrator; prepare and publish workloads | One repository, about an hour |
 | Webhook secret           | Orchestrator                       | Forged events; still subject to permission checks |
@@ -107,7 +108,8 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
 1. **The login or API key is in the same container as the agent process.** The boundary around it is the CLI's
    restricted mode, which is enforced by the CLI, not the kernel. A bug there, or in the agent, could
    expose it. A credential gateway does not work with today's subscription CLIs: see
-   [ADR 0008](adr/0008-runner-and-sandbox.md). One could work with an API key, and is not built: see
+   [ADR 0008](adr/0008-runner-and-sandbox.md). The [model gateway](model-gateway.md) is one for API
+   keys, but no agent uses it yet, and it does not support Claude's API: see
    [ADR 0011](adr/0011-claude-api-key-opt-in.md). What is enforced is that no other workload can get
    it. For a key, use a Console workspace of its own with a spend limit, and the egress proxy.
 2. **Agents reach the internet, unless the egress proxy is on.** Without it, a prompt-injected agent
