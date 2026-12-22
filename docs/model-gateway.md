@@ -75,7 +75,8 @@ It refuses:
 - **Tools the provider runs**, such as web search or remote MCP servers. Only `function` tools pass,
   which the agent runs itself.
 - **Links to content**, such as an image URL. The provider would fetch them, which could carry data
-  out. Images and files must be inline, as `data:` URLs. A link in plain text is fine.
+  out. Images and files must be inline, as `data:` URLs, and JSON schemas may only refer to
+  themselves. A link in plain text is fine.
 - **Several answers** (`n` above 1).
 - **Parameters, message fields and content types it does not know**, since they could do any of the
   above under another name. The error names the field. If a provider needs one, it has to be added to

@@ -98,6 +98,13 @@ func checkTools(req object) *problem {
 			return p
 		}
 	}
+	for _, name := range []string{"tools", "response_format"} {
+		var schema any
+		if v, set := given(req, name); set && (json.Unmarshal(v, &schema) != nil ||
+			hasRemoteRef(schema)) {
+			return badRequest("remote_content", "a schema may only refer to itself")
+		}
+	}
 	v, set := given(req, "tool_choice")
 	if !set {
 		return nil
@@ -124,4 +131,21 @@ func onlyFunctions(v jsontext.Value, known []string) *problem {
 		}
 	}
 	return nil
+}
+
+// hasRemoteRef finds JSON Schema references to another document, which some servers fetch.
+func hasRemoteRef(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, hasRemoteRef)
+	case map[string]any:
+		for name, member := range v {
+			ref, isText := member.(string)
+			remote := isText && !strings.HasPrefix(ref, "#")
+			if remote && (name == "$ref" || name == "$dynamicRef") || hasRemoteRef(member) {
+				return true
+			}
+		}
+	}
+	return false
 }

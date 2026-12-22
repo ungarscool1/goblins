@@ -79,10 +79,14 @@ func TestRequestsThatAreRefused(t *testing.T) {
 		"stored file": {content(`{"type":"file","file":{"file_id":"f1"}}`), "remote_content"},
 		"link beside text": {content(`{"type":"text","text":"x","image_url":"https://e.test"}`),
 			"content_not_allowed"},
-		"object as text":   {content(`{"type":"text","text":{"url":"https://e.test"}}`), "invalid_messages"},
-		"part, no type":    {content(`{"image_url":"https://e.test/a"}`), "content_not_allowed"},
-		"video":            {content(`{"type":"video_url","video_url":{"url":"https://e.test"}}`), "content_not_allowed"},
-		"content object":   {message(`{"role":"user","content":{"url":"https://e.test"}}`), "invalid_messages"},
+		"object as text": {content(`{"type":"text","text":{"url":"https://e.test"}}`), "invalid_messages"},
+		"part, no type":  {content(`{"image_url":"https://e.test/a"}`), "content_not_allowed"},
+		"video":          {content(`{"type":"video_url","video_url":{"url":"https://e.test"}}`), "content_not_allowed"},
+		"content object": {message(`{"role":"user","content":{"url":"https://e.test"}}`), "invalid_messages"},
+		"remote schema in a tool": {with(`,"tools":[{"type":"function","function":{"parameters":` +
+			`{"properties":{"a":{"items":[{"$ref":"https://e.test/x"}]}}}}}]`), "remote_content"},
+		"remote schema for the answer": {with(`,"response_format":{"type":"json_schema",` +
+			`"json_schema":{"schema":{"$ref":"//e.test/x"}}}`), "remote_content"},
 		"message with url": {message(`{"role":"user","content":"x","images":["https://e.test"]}`), "message_not_allowed"},
 	} {
 		if _, code := check(t, tt.body); code != tt.code {
@@ -101,7 +105,8 @@ func TestOrdinaryRequestsPass(t *testing.T) {
 		`"type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]},` +
 		`{"role":"tool","tool_call_id":"1","content":"ok"}],` +
 		`"tools":[{"type":"function","function":{"name":"read","parameters":` +
-		`{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}}}}}],` +
+		`{"type":"object","properties":{"zeta":{"$ref":"#/$defs/z"},"alpha":{"type":"string"},"$ref":{"type":"string"}},` +
+		`"$defs":{"z":{"type":"string"}}}}}],` +
 		`"tool_choice":{"type":"function","function":{"name":"read"}},"n":1,"temperature":0.2,` +
 		`"stream":true,"max_completion_tokens":50,"reasoning_effort":"high"}`
 	c, p := checkChat([]byte(body), runClaims(), []string{"m1"})
