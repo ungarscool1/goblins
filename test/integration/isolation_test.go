@@ -17,7 +17,8 @@ import (
 	"github.com/ungarscool1/goblins/internal/runtime/docker"
 )
 
-const hostPort = "39107"
+// hostPort is below the ports that Linux gives to outgoing connections, one of which could hold it.
+const hostPort = "19107"
 
 // hostListener serves on every address of the Docker host, as an SSH server or a database
 // there would. On Docker Desktop, that host is its virtual machine.
@@ -25,9 +26,9 @@ func hostListener(t *testing.T, stamp string) string {
 	t.Helper()
 	name := "goblins-itest-listener-" + stamp
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	serve := "nc -lk -p " + hostPort + " -e echo ON-THE-HOST"
-	dockerCLI(t, "run", "-d", "--name", name, "--network", "host", testImage, "sh", "-c",
-		serve+" -s 0.0.0.0 & "+serve+" -s :: & wait")
+	// Without an address, nc serves IPv4 and IPv6 on one socket. Two would compete for the port.
+	dockerCLI(t, "run", "-d", "--name", name, "--network", "host", testImage,
+		"nc", "-lk", "-p", hostPort, "-e", "echo", "ON-THE-HOST")
 	return name
 }
 
@@ -96,7 +97,9 @@ func TestInternalNetworksDoNotReachTheHost(t *testing.T) {
 	gateway := dockerCLI(t, "inspect", "-f", "{{.NetworkSettings.Networks.bridge.Gateway}}", control)
 	for try := 0; !reachesHost(control, gateway); try++ {
 		if try == 10 {
-			t.Fatalf("the host's listener is not reachable at %s from an ordinary bridge", gateway)
+			t.Fatalf("the host's listener is not reachable at %s from an ordinary bridge: %s %s",
+				gateway, dockerCLI(t, "inspect", "-f", "{{json .State}}", listener),
+				dockerCLI(t, "logs", listener))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
