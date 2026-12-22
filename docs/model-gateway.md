@@ -73,14 +73,16 @@ It refuses:
 
 - **Other paths, methods and models.** A model must be both in the token and in `models`.
 - **Tools the provider runs**, such as web search or remote MCP servers. Only `function` tools pass,
-  which the agent runs itself.
+  which the agent runs itself, and only with the fields the API defines.
 - **Links to content**, such as an image URL. The provider would fetch them, which could carry data
-  out. Images and files must be inline, as `data:` URLs, and JSON schemas may only refer to
-  themselves. A link in plain text is fine.
+  out. Images and files must be inline, as `data:` URLs, and a JSON schema may not name another
+  document. It may not have a remote `$id` either, since that changes what its own references point
+  to. A link in plain text is fine.
 - **Several answers** (`n` above 1).
-- **Parameters, message fields and content types it does not know**, since they could do any of the
-  above under another name. The error names the field. If a provider needs one, it has to be added to
-  `internal/gateway`.
+- **Anything it does not know**, at any depth: parameters, message fields, content types, reasoning
+  options, and values of another form than expected. They could do any of the above under another
+  name, or replace the prompt template of a local server. The error names the parameter or field. If
+  a provider needs one, it has to be added to `internal/gateway`.
 - **Bodies over 8 MiB**, or with duplicate JSON names.
 
 ## Run tokens
@@ -107,12 +109,18 @@ usage the provider reports replaces the reservation. **The whole reservation sta
 provider reports no usage, answers with an error, or the exchange is cut, including by the client.
 Only a request that never left the gateway is taken off again.
 
-`max_run_tokens` can still be exceeded:
+**Choose `max_run_tokens` as if a run could use three times as much.** The input estimate is one token
+per 3 bytes, while dense text can cost up to one per byte. When usage is reported, that error lasts
+only while a request is in flight. When it is not, the error stays, on every such request. A hostile
+run can cause that by hanging up each time, and so reach about three times its limit.
 
-- by the error in the input estimate, once per request in flight;
+`max_run_tokens` can also be exceeded:
+
 - by whatever the provider reports late, wrongly or not at all, such as hidden reasoning tokens;
 - if the provider ignores the name the output limit was sent under. The gateway keeps the client's
-  choice of `max_tokens` or `max_completion_tokens`, and sets `max_tokens` if there is neither.
+  choice of `max_tokens` or `max_completion_tokens`, and sets `max_tokens` if there is neither;
+- by reasoning that the provider counts apart from the answer. A reasoning budget in the request is
+  lowered to its output limit, but not reserved on top of it. Levels such as `high` have no number.
 
 Inline images count by their size, which is usually far more than the provider counts, until the real
 usage is known.
@@ -139,7 +147,7 @@ Errors have the shape of the OpenAI API, with one of these codes, or the provide
 
 | Status | Code | Cause |
 | --- | --- | --- |
-| 400 | `invalid_json`, `parameter_not_allowed`, `tool_not_allowed`, `remote_content`, ... | A request it does not accept |
+| 400 | `invalid_json`, `parameter_not_allowed`, `message_not_allowed`, `tool_not_allowed`, `remote_content`, ... | A request it does not accept |
 | 401 | `run_token_rejected` | See [Run tokens](#run-tokens) |
 | 402 | `run_token_limit` | `max_run_tokens` is reached |
 | 403 | `model_not_allowed`, `upstream_not_allowed`, `limit_required` | The token does not allow this |

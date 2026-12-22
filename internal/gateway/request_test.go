@@ -86,7 +86,9 @@ func TestRequestsThatAreRefused(t *testing.T) {
 		"remote schema in a tool": {with(`,"tools":[{"type":"function","function":{"parameters":` +
 			`{"properties":{"a":{"items":[{"$ref":"https://e.test/x"}]}}}}}]`), "remote_content"},
 		"remote schema for the answer": {with(`,"response_format":{"type":"json_schema",` +
-			`"json_schema":{"schema":{"$ref":"//e.test/x"}}}`), "remote_content"},
+			`"json_schema":{"schema":{"$ref":"//e.test/x"}}}`), "response_format_not_allowed"},
+		"other answer format": {with(`,"response_format":{"type":"grammar","grammar":"x"}`),
+			"response_format_not_allowed"},
 		"message with url": {message(`{"role":"user","content":"x","images":["https://e.test"]}`), "message_not_allowed"},
 	} {
 		if _, code := check(t, tt.body); code != tt.code {
@@ -141,5 +143,106 @@ func TestOutputLimit(t *testing.T) {
 		if s := strings.Trim(strings.TrimPrefix(fmt.Sprint(got), "map"), "[]"); code != "" || s != want {
 			t.Errorf("%s: %s %s, want %s", fields, s, code, want)
 		}
+	}
+}
+
+// Nothing passes unexamined below the top level either.
+func TestNestedFieldsThatAreRefused(t *testing.T) {
+	kwargs := func(s string) string { return with(`,"chat_template_kwargs":` + s) }
+	tool := func(function string) string {
+		return with(`,"tools":[{"type":"function","function":` + function + `}]`)
+	}
+	schema := func(s string) string { return tool(`{"name":"f","parameters":{"a":[` + s + `]}}`) }
+	details := func(s string) string {
+		return message(`{"role":"assistant","content":"x","reasoning_details":` + s + `}`)
+	}
+	const parameter, refusedTool = "parameter_not_allowed", "tool_not_allowed"
+	const refusedMessage, remote = "message_not_allowed", "remote_content"
+	for name, tt := range map[string]struct{ body, code string }{
+		"template":             {with(`,"chat_template":"{{ x }}"`), parameter},
+		"template in kwargs":   {kwargs(`{"chat_template":"{% for m in messages %}{% endfor %}"}`), parameter},
+		"template as a level":  {kwargs(`{"reasoning_effort":"{{ x }}"}`), parameter},
+		"template as a flag":   {kwargs(`{"enable_thinking":"{{ x }}"}`), parameter},
+		"unknown kwarg":        {kwargs(`{"documents":"x"}`), parameter},
+		"object in kwargs":     {kwargs(`{"enable_thinking":{"a":1}}`), parameter},
+		"kwargs as a list":     {kwargs(`["chat_template"]`), parameter},
+		"reasoning members":    {with(`,"reasoning":{"effort":"high","url":"https://e.test"}`), parameter},
+		"thinking members":     {with(`,"thinking":{"type":"enabled","tool":{}}`), parameter},
+		"metadata object":      {with(`,"metadata":{"a":{"url":"https://e.test"}}`), parameter},
+		"unlimited budget":     {with(`,"thinking":{"budget_tokens":-1}`), parameter},
+		"budget as text":       {with(`,"reasoning":{"max_tokens":"1000000"}`), parameter},
+		"budget as a fraction": {with(`,"reasoning":{"max_tokens":1e30}`), parameter},
+		"effort as a budget":   {with(`,"reasoning_effort":1000000`), parameter},
+		"effort as digits":     {with(`,"reasoning_effort":"1000000"`), parameter},
+		"nested effort":        {with(`,"reasoning":{"effort":1000000}`), parameter},
+
+		"tool with a server":  {tool(`{"name":"f","server_url":"https://e.test"}`), refusedTool},
+		"tool without object": {tool(`"f"`), refusedTool},
+		"call with a server": {message(`{"role":"assistant","tool_calls":[{"type":"function",` +
+			`"function":{"name":"f","arguments":"{}","server_url":"https://e.test"}}]}`), refusedTool},
+		"choice with more": {with(`,"tool_choice":{"type":"function","function":{"name":"f","url":"x"}}`),
+			refusedTool},
+
+		"image in reasoning details": {details(`[{"type":"image_url","image_url":{"url":"https://e.test"}}]`),
+			refusedMessage},
+		"object in reasoning details": {details(`[{"type":"reasoning.text","text":{"url":"x"}}]`),
+			refusedMessage},
+		"reasoning details as text": {details(`"x"`), refusedMessage},
+		"reasoning as an object": {message(`{"role":"assistant","reasoning":{"url":"https://e.test"}}`),
+			refusedMessage},
+		"name as an object": {message(`{"role":"user","content":"x","name":{"url":"x"}}`), refusedMessage},
+		"cache control with more": {message(`{"role":"user","content":"x","cache_control":{"url":"x"}}`),
+			refusedMessage},
+
+		"remote $ref":          {schema(`{"$ref":"https://e.test/x"}`), remote},
+		"relative $ref":        {schema(`{"$ref":"other.json"}`), remote},
+		"remote $dynamicRef":   {schema(`{"$dynamicRef":"https://e.test/x"}`), remote},
+		"remote $recursiveRef": {schema(`{"$recursiveRef":"https://e.test/x"}`), remote},
+		"remote $id":           {schema(`{"$id":"https://e.test/x","$ref":"#/a"}`), remote},
+		"remote id":            {schema(`{"id":"https://e.test/x","$ref":"#/a"}`), remote},
+		"remote $schema":       {schema(`{"$schema":"https://e.test/x"}`), remote},
+	} {
+		if _, code := check(t, tt.body); code != tt.code {
+			t.Errorf("%s: %q, want %q", name, code, tt.code)
+		}
+	}
+}
+
+func TestReasoningOptions(t *testing.T) {
+	for fields, want := range map[string]string{
+		// Lowered to the output limit of the request, which may be below the run's.
+		`"max_tokens":10,"thinking":{"type":"enabled","budget_tokens":1000000}`: `"thinking":{"budget_tokens":10,"type":"enabled"}`,
+		`"reasoning":{"max_tokens":1000000}`:                                    `"reasoning":{"max_tokens":100}`,
+		`"chat_template_kwargs":{"thinking_budget":1000000}`:                    `"chat_template_kwargs":{"thinking_budget":100}`,
+		// Left as they are.
+		`"reasoning":{"max_tokens":60,"exclude":true}`:                              `"reasoning":{"max_tokens":60,"exclude":true}`,
+		`"thinking":{"type":"disabled"}`:                                            `"thinking":{"type":"disabled"}`,
+		`"thinking":null,"reasoning":null`:                                          `"thinking":null`,
+		`"chat_template_kwargs":{"enable_thinking":false,"reasoning_effort":"low"}`: `"chat_template_kwargs":{"enable_thinking":false,"reasoning_effort":"low"}`,
+		`"reasoning_effort":"xhigh","enable_thinking":true`:                         `"reasoning_effort":"xhigh"`,
+	} {
+		c, p := checkChat([]byte(with(","+fields)), runClaims(), []string{"m1"})
+		if p != nil {
+			t.Errorf("%s: %s", fields, p.message)
+		} else if !strings.Contains(string(c.body), want) {
+			t.Errorf("%s: sent %s", fields, c.body)
+		}
+	}
+}
+
+// What providers return, and clients send back, still passes.
+func TestReasoningCanBeSentBack(t *testing.T) {
+	body := message(`{"role":"assistant","content":"x","reasoning":"hm","reasoning_details":[` +
+		`{"type":"reasoning.text","text":"hm","signature":"ab","format":"some-model-v1",` +
+		`"index":0,"id":null},{"type":"reasoning.encrypted","data":"AA=="}],` +
+		`"cache_control":{"type":"ephemeral","ttl":"5m"}}`)
+	if _, code := check(t, body); code != "" {
+		t.Error(code)
+	}
+	schema := with(`,"tools":[{"type":"function","function":{"name":"f","description":"d",` +
+		`"strict":true,"parameters":{"$schema":"http://json-schema.org/draft-07/schema#",` +
+		`"properties":{"id":{"type":"string","examples":[{"id":"a"}]}}}}}]`)
+	if _, code := check(t, schema); code != "" {
+		t.Error(code)
 	}
 }

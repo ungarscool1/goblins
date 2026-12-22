@@ -77,6 +77,62 @@ func flood(t *testing.T, usage, hangUp bool) {
 	}
 }
 
+// The input is estimated at one token per three bytes, and text can be as dense as one token
+// per byte. With usage reported, that error counts for the requests in flight only. Without,
+// it stays for every request, which a hostile run can arrange by hanging up each time. This
+// pins how far that goes, as the documentation tells operators.
+func TestHowFarARunCanPassItsLimit(t *testing.T) {
+	const limit = 20_000
+	billed, requests := spendAll(t, limit, false)
+	if one := billed / requests; billed > limit+one {
+		t.Errorf("usage reported: %d billed, over %d by more than one request", billed, limit)
+	}
+	billed, _ = spendAll(t, limit, true)
+	if billed > bytesPerToken*limit || billed < 2*limit {
+		t.Errorf("hanging up: %d billed for a limit of %d: correct the documentation", billed, limit)
+	}
+}
+
+// spendAll sends dense requests until the run's limit refuses one, and returns what a provider
+// that counts one token per byte billed, and for how many.
+func spendAll(t *testing.T, limit int64, hangUp bool) (billed, requests int64) {
+	body := strings.Replace(with(`,"max_tokens":1`), `"x"`, `"`+strings.Repeat("~", 1500)+`"`, 1)
+	arrived := make(chan struct{}, 1)
+	var p *provider
+	p = newProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		p.bill(int64(len(raw)) + 1)
+		if hangUp {
+			arrived <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		answerWith(reply(len(raw), 1))(w, r)
+	})
+	r := newRig(t, upstreamAt(t, p.URL), Options{})
+	c := runClaims()
+	c.MaxRunTokens = limit
+	tok := signed(t, signingKey, c)
+	for range 200 {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			select {
+			case <-arrived:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		a := r.do(ctx, http.MethodPost, chatPath, tok, body)
+		cancel()
+		r.settled(tok)
+		if a.status == http.StatusPaymentRequired {
+			return p.total(), int64(len(p.requests()))
+		}
+	}
+	t.Fatal("the limit never stopped the run")
+	return 0, 0
+}
+
 func TestInFlightLimitAndQueue(t *testing.T) {
 	var now, highest atomic.Int64
 	arrived, free := make(chan struct{}, 10), make(chan struct{})

@@ -11,8 +11,35 @@ import (
 // network. Either would carry data to an address of the attacker's choosing, past every
 // network policy. So messages and tools are matched against what is known to be inert.
 
-var messageFields = []string{"role", "content", "name", "tool_calls", "tool_call_id", "refusal",
-	"reasoning", "reasoning_content", "reasoning_details", "cache_control"}
+var (
+	cacheControl = fields{"type": isWord, "ttl": isWord}.shape
+
+	messageFields = fields{"role": isWord, "name": isText, "tool_call_id": isText,
+		"refusal": isText, "reasoning": isText, "reasoning_content": isText,
+		"reasoning_details": listOf(reasoningDetail.shape), "cache_control": cacheControl,
+		// Checked apart, for errors that say more.
+		"content": anything, "tool_calls": anything}
+
+	reasoningDetail = fields{"type": isWord, "text": isText, "summary": isText, "data": isText,
+		"signature": isText, "id": isText, "format": isWord, "index": isNumber}
+
+	imageFields = fields{"url": isInline, "detail": isWord}
+	fileFields  = fields{"file_data": isInline, "filename": isText}
+
+	toolFields = fields{"type": isWord, "cache_control": cacheControl, "function": fields{
+		"name": isText, "description": isText, "strict": isFlag, "parameters": isObject}.shape}
+	callFields = fields{"type": isWord, "id": isText, "index": isNumber,
+		"function": fields{"name": isText, "arguments": isText}.shape}
+	choiceFields = fields{"type": isWord, "function": fields{"name": isText}.shape}
+)
+
+func anything(jsontext.Value) bool { return true }
+
+// isInline accepts an attachment that carries its data itself.
+func isInline(v jsontext.Value) bool {
+	s, ok := text(v)
+	return ok && strings.HasPrefix(s, "data:")
+}
 
 func checkMessages(v jsontext.Value) *problem {
 	var messages []object
@@ -20,15 +47,15 @@ func checkMessages(v jsontext.Value) *problem {
 		return badRequest("invalid_messages", "messages must be a list of objects")
 	}
 	for _, m := range messages {
-		if name, ok := onlyKnown(m, messageFields); !ok {
+		if name, bad := messageFields.misfit(m); bad {
 			return badRequest("message_not_allowed",
-				"the message field "+quote(name)+" is not allowed")
+				"the message field "+quote(name)+" is not allowed, or not with that value")
 		}
 		if p := checkContent(m); p != nil {
 			return p
 		}
 		if calls, set := given(m, "tool_calls"); set {
-			if p := onlyFunctions(calls, []string{"id", "index", "type", "function"}); p != nil {
+			if p := onlyFunctions(calls, callFields); p != nil {
 				return p
 			}
 		}
@@ -55,54 +82,42 @@ func checkContent(m object) *problem {
 
 func checkPart(part object) *problem {
 	kind, _ := text(part["type"])
-	inline := true
+	holds := isText
 	switch kind {
 	case "text", "refusal":
-		if _, ok := text(part[kind]); !ok {
-			return badRequest("invalid_messages", "a part of type "+kind+" must hold text")
-		}
 	case "image_url":
-		inline = isInline(part[kind], "url", []string{"url", "detail"})
+		holds = imageFields.shape
 	case "file":
-		inline = isInline(part[kind], "file_data", []string{"file_data", "filename"})
+		holds = fileFields.shape
 	default:
 		return badRequest("content_not_allowed", "content of type "+quote(kind)+
 			" is not allowed")
 	}
-	if !inline {
-		return badRequest("remote_content",
-			"images and files must be sent inline, as data: URLs, not as links")
+	v := part[kind]
+	switch {
+	case len(v) > 0 && holds(v):
+	case kind == "text" || kind == "refusal":
+		return badRequest("invalid_messages", "a part of type "+kind+" must hold text")
+	default:
+		return badRequest("remote_content", "images and files must be sent inline, as "+
+			"data: URLs, not as links")
 	}
 	// A server may look at a link beside the declared type, so nothing else is accepted.
-	if name, ok := onlyKnown(part, []string{"type", kind, "cache_control"}); !ok {
+	known := fields{"type": isWord, kind: holds, "cache_control": cacheControl}
+	if name, bad := known.misfit(part); bad {
 		return badRequest("content_not_allowed", "the content field "+quote(name)+
 			" is not allowed")
 	}
 	return nil
 }
 
-// isInline reports whether an attachment carries its data itself.
-func isInline(v jsontext.Value, field string, known []string) bool {
-	var o object
-	if len(v) == 0 || json.Unmarshal(v, &o) != nil {
-		return false
-	}
-	_, ok := onlyKnown(o, known)
-	data, _ := text(o[field])
-	return ok && strings.HasPrefix(data, "data:")
-}
-
 func checkTools(req object) *problem {
 	if v, set := given(req, "tools"); set {
-		if p := onlyFunctions(v, []string{"type", "function", "cache_control"}); p != nil {
+		if p := onlyFunctions(v, toolFields); p != nil {
 			return p
 		}
-	}
-	for _, name := range []string{"tools", "response_format"} {
-		var schema any
-		if v, set := given(req, name); set && (json.Unmarshal(v, &schema) != nil ||
-			hasRemoteRef(schema)) {
-			return badRequest("remote_content", "a schema may only refer to itself")
+		if p := checkSchemas(v); p != nil {
+			return p
 		}
 	}
 	v, set := given(req, "tool_choice")
@@ -112,40 +127,46 @@ func checkTools(req object) *problem {
 	if s, ok := text(v); ok && slices.Contains([]string{"none", "auto", "required"}, s) {
 		return nil
 	}
-	list := append(append(jsontext.Value("["), v...), ']')
-	return onlyFunctions(list, []string{"type", "function"})
+	return onlyFunctions(append(append(jsontext.Value("["), v...), ']'), choiceFields)
+}
+
+// checkSchemas looks at the parameters of tools whose form is already known to be right.
+func checkSchemas(v jsontext.Value) *problem {
+	var tools []struct {
+		Function struct {
+			Parameters jsontext.Value `json:"parameters"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(v, &tools) != nil {
+		return remoteSchema()
+	}
+	for _, t := range tools {
+		p := t.Function.Parameters
+		if len(p) > 0 && p.Kind() != 'n' && !isSchema(p) {
+			return remoteSchema()
+		}
+	}
+	return nil
+}
+
+func remoteSchema() *problem {
+	return badRequest("remote_content",
+		"a schema may not name another document, nor give itself an $id")
 }
 
 // onlyFunctions refuses any tool but functions, which the client runs itself.
-func onlyFunctions(v jsontext.Value, known []string) *problem {
+func onlyFunctions(v jsontext.Value, known fields) *problem {
 	refused := badRequest("tool_not_allowed",
-		"only tools of type function are allowed, not those a provider runs")
+		"only plain tools of type function are allowed, not those a provider runs")
 	var tools []object
 	if json.Unmarshal(v, &tools) != nil {
 		return refused
 	}
 	for _, t := range tools {
 		kind, _ := text(t["type"])
-		if _, ok := onlyKnown(t, known); !ok || kind != "function" {
+		if _, bad := known.misfit(t); bad || kind != "function" {
 			return refused
 		}
 	}
 	return nil
-}
-
-// hasRemoteRef finds JSON Schema references to another document, which some servers fetch.
-func hasRemoteRef(v any) bool {
-	switch v := v.(type) {
-	case []any:
-		return slices.ContainsFunc(v, hasRemoteRef)
-	case map[string]any:
-		for name, member := range v {
-			ref, isText := member.(string)
-			remote := isText && !strings.HasPrefix(ref, "#")
-			if remote && (name == "$ref" || name == "$dynamicRef") || hasRemoteRef(member) {
-				return true
-			}
-		}
-	}
-	return false
 }

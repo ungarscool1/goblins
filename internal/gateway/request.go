@@ -3,21 +3,57 @@ package gateway
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"regexp"
 	"slices"
 	"strconv"
 
 	"github.com/ungarscool1/goblins/internal/runtoken"
 )
 
-// Only parameters known to be harmless pass. A provider may offer others that search the web,
-// change the model or price, or ask for more output than the gateway counted.
-var parameters = []string{
-	"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stream",
-	"stream_options", "max_tokens", "max_completion_tokens", "n", "temperature", "top_p",
-	"top_k", "min_p", "stop", "seed", "presence_penalty", "frequency_penalty",
-	"repetition_penalty", "logit_bias", "logprobs", "top_logprobs", "response_format",
-	"reasoning_effort", "reasoning", "thinking", "enable_thinking", "chat_template_kwargs",
-	"verbosity", "store", "metadata", "user", "prompt_cache_key", "safety_identifier",
+// Only parameters known to be harmless pass, with values of the expected form. A provider may
+// offer others that search the web, change the model or price, or ask for more output than the
+// gateway counted.
+var parameters = fields{
+	// These have checks of their own, whose errors say more.
+	"model": anything, "messages": anything, "tools": anything, "tool_choice": anything,
+	"stream": anything, "stream_options": anything, "n": anything, "max_tokens": anything,
+	"max_completion_tokens": anything, "response_format": anything,
+
+	"temperature": isNumber, "top_p": isNumber, "top_k": isNumber, "min_p": isNumber,
+	"presence_penalty": isNumber, "frequency_penalty": isNumber, "repetition_penalty": isNumber,
+	"seed": isNumber, "stop": either(isText, listOf(isText)), "logit_bias": mapOf(isNumber),
+	"logprobs": isFlag, "top_logprobs": isNumber, "parallel_tool_calls": isFlag,
+	"store": isFlag, "metadata": mapOf(isText), "user": isText, "prompt_cache_key": isText,
+	"safety_identifier": isText, "verbosity": isWord,
+
+	// Some servers take a number here, as a budget. Only names of levels are accepted.
+	"reasoning_effort": isLevel, "enable_thinking": isFlag,
+	"thinking": fields{"type": isWord, "budget_tokens": isBudget,
+		"clear_thinking": isFlag}.shape,
+	"reasoning": fields{"effort": isLevel, "max_tokens": isBudget, "enabled": isFlag,
+		"exclude": isFlag, "summary": isWord}.shape,
+	// These are variables of a local server's prompt template. The server also takes the
+	// template itself here, so names are matched as well.
+	"chat_template_kwargs": fields{"enable_thinking": isFlag, "thinking": isFlag,
+		"preserve_thinking": isFlag, "clear_thinking": isFlag, "reasoning_effort": isLevel,
+		"thinking_budget": isBudget}.shape,
+}
+
+var responseFormat = fields{"type": isWord, "json_schema": fields{"name": isText,
+	"description": isText, "strict": isFlag, "schema": isSchema}.shape}
+
+// budgets are the places where a request can say how much to reason. A provider that counts
+// reasoning apart from the answer does not hold it to the output limit.
+var budgets = map[string]string{
+	"thinking": "budget_tokens", "reasoning": "max_tokens",
+	"chat_template_kwargs": "thinking_budget",
+}
+
+var levelRE = regexp.MustCompile(`^[a-z]{1,16}$`)
+
+func isLevel(v jsontext.Value) bool {
+	s, ok := text(v)
+	return ok && levelRE.MatchString(s)
 }
 
 // The two names of the output limit. Servers know one, the other, or both.
@@ -43,9 +79,9 @@ func checkChat(body []byte, c runtoken.Claims, allowed []string) (chat, *problem
 		return chat{}, badRequest("invalid_json",
 			"the body must be a JSON object, without duplicate names")
 	}
-	if name, ok := onlyKnown(req, parameters); !ok {
+	if name, bad := parameters.misfit(req); bad {
 		return chat{}, badRequest("parameter_not_allowed",
-			"the parameter "+quote(name)+" is not allowed")
+			"the parameter "+quote(name)+" is not allowed, or not with that value")
 	}
 	model, ok := text(req["model"])
 	if !ok || !slices.Contains(c.Models, model) || !slices.Contains(allowed, model) {
@@ -56,6 +92,10 @@ func checkChat(body []byte, c runtoken.Claims, allowed []string) (chat, *problem
 	}
 	if p := checkTools(req); p != nil {
 		return chat{}, p
+	}
+	if v, set := given(req, "response_format"); set && !responseFormat.shape(v) {
+		return chat{}, badRequest("response_format_not_allowed", "response_format must be a "+
+			"known type, with a schema that names no other document")
 	}
 	if v, set := given(req, "n"); set {
 		if n, ok := integer(v); !ok || n != 1 {
@@ -68,6 +108,9 @@ func checkChat(body []byte, c runtoken.Claims, allowed []string) (chat, *problem
 	}
 	if p := askForUsage(req); p != nil {
 		return chat{}, p
+	}
+	if err := limitBudgets(req, output); err != nil {
+		return chat{}, badRequest("invalid_json", "the body cannot be encoded again")
 	}
 	out, err := json.Marshal(req, json.Deterministic(true))
 	if err != nil {
@@ -103,6 +146,31 @@ func limitOutput(req object, limit int64) (int64, *problem) {
 	return highest, nil
 }
 
+// limitBudgets lowers reasoning budgets to the output limit of the request.
+func limitBudgets(req object, output int64) error {
+	for parameter, member := range budgets {
+		v, set := given(req, parameter)
+		if !set {
+			continue
+		}
+		var o object
+		if err := json.Unmarshal(v, &o); err != nil {
+			return err
+		}
+		budget, set := given(o, member)
+		if n, _ := integer(budget); !set || n <= output {
+			continue
+		}
+		o[member] = number(output)
+		lowered, err := json.Marshal(o, json.Deterministic(true))
+		if err != nil {
+			return err
+		}
+		req[parameter] = lowered
+	}
+	return nil
+}
+
 // askForUsage makes the provider report usage, which streams leave out by default.
 func askForUsage(req object) *problem {
 	delete(req, "stream_options")
@@ -123,15 +191,6 @@ func given(o object, name string) (jsontext.Value, bool) {
 	return v, ok && v.Kind() != 'n'
 }
 
-func onlyKnown(o object, known []string) (string, bool) {
-	for name := range o {
-		if !slices.Contains(known, name) {
-			return name, false
-		}
-	}
-	return "", true
-}
-
 func text(v jsontext.Value) (string, bool) {
 	var s string
 	if len(v) == 0 || v.Kind() != '"' || json.Unmarshal(v, &s) != nil {
@@ -142,7 +201,7 @@ func text(v jsontext.Value) (string, bool) {
 
 func integer(v jsontext.Value) (int64, bool) {
 	var n int64
-	if v.Kind() != '0' || json.Unmarshal(v, &n) != nil {
+	if len(v) == 0 || v.Kind() != '0' || json.Unmarshal(v, &n) != nil {
 		return 0, false
 	}
 	return n, true
