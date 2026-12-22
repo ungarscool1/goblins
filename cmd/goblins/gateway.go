@@ -70,6 +70,8 @@ func serveGateway(ctx context.Context, h http.Handler, ln, canary net.Listener,
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	// The server only closes a port it already serves, which it may not when the canary fails.
+	defer func() { _ = ln.Close() }()
 	failed := make(chan error, 2)
 	go func() { failed <- srv.Serve(ln) }()
 	go func() { failed <- gateway.ServeCanary(canary) }()
