@@ -54,6 +54,9 @@ backups, and log in again after a restore to a new machine.
 3. `docker compose up -d --force-recreate goblins`.
 4. Check `goblins doctor` and `curl -s localhost:8080/readyz`.
 
+With the egress proxy, a network created by an older version still lets workers reach services on the
+host until you [recreate it](docker-runtime.md#internal-networks-and-the-docker-host). The log warns about it.
+
 Running jobs are requeued when the process stops. Agent CLI versions are pinned in the image files, so
 read the release notes before bumping them.
 

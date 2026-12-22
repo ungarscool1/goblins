@@ -27,7 +27,7 @@ runtimes:
 | Privileged mode    | Never. A workload asking for it, GPUs or KVM is refused      |
 | Mounts             | Named volumes only: a host path, including the Docker socket, cannot be expressed |
 | Root filesystem    | Read-only for all Goblins workloads, with a memory-backed `/tmp` that allows execution, since test runners such as `go test` run binaries from it |
-| Network            | `none`, or a bridge with inter-container traffic disabled    |
+| Network            | `none`, a bridge with inter-container traffic disabled, or an internal network [isolated from the host](#internal-networks-and-the-docker-host) |
 | Limits             | Memory (no swap on top), CPU, PIDs; per-container deadline   |
 
 Deadlines are stored as a container label, so they still apply after the orchestrator
@@ -94,10 +94,49 @@ Goblins refuses to use it, since the proxy could then be bypassed. Denials are l
 `egress denied` with the host. Start from the list in `compose.real.yaml` and add what your
 agents, tools and Git remotes need. See [ADR 0008](adr/0008-runner-and-sandbox.md).
 
+## Internal networks and the Docker host
+
+Two kinds of network are internal: the one behind the egress proxy, and the one a check shares with
+its services. Internal only means no route out. By default the host still has an address on the
+bridge, so anything listening on all of the host's addresses, such as SSH or a database, can be
+reached from it. Goblins and Compose therefore create these networks with
+`com.docker.network.bridge.gateway_mode_ipv4=isolated`, and the same for IPv6, which leaves the host
+without an address there. The guarantee covers **bridge networks on Docker Engine 28 or later**, and
+nothing else.
+
+Goblins keeps working where it cannot have this, with the protection it had before, and logs
+`workloads on this network can reach services on the Docker host` with the network's name:
+
+| Situation | What happens |
+| --------- | ------------ |
+| Engine before 28 | Goblins creates its networks without the option and logs the warning each time. |
+| Engine 27, `egress` network from Compose | Compose fails with `unknown gateway mode isolated`. Upgrade the engine, or set `GOBLINS_EGRESS_GATEWAY_MODE=nat` in `.env`. |
+| Engine 26 or earlier, `egress` network from Compose | The engine ignores the option. Goblins checks the version, so it still warns. |
+| Existing egress network without the option | Goblins uses it and warns once per start. It never recreates it, as your proxy is attached to it. |
+| Existing egress network that is not a bridge, such as macvlan or overlay | Goblins uses it, on any engine, and logs `cannot verify that this network is isolated from the Docker host` with its driver instead. The option does not apply to other drivers: check yourself what the network reaches, or use a bridge. |
+| A proxy in front of the engine refuses `/version` | Treated as an engine before 28. The one in `compose.real.yaml` allows it. |
+
+Networks for services are created for each check, so they need nothing after an upgrade. To recreate
+an existing egress network with Compose:
+
+```sh
+docker compose stop goblins
+docker compose rm -sf egress-proxy
+docker network rm goblins-personal-egress   # your GOBLINS_EGRESS_NETWORK
+docker compose up -d
+```
+
+If the network still has active endpoints, a worker is running on it: wait for it to end and repeat
+the last two commands. Do not run `docker compose up` for the proxy while workers are attached: it
+stops the proxy, fails to replace the network, and has to be recovered with the steps above.
+
+This does not cover `network`, the bridge for egress without a proxy, which reaches the host by
+design.
+
 ## Known limitations
 
-- Workers with egress can reach anything their bridge can route to, including the host
-  and its LAN. Per-destination filtering is tracked in #16.
+- Without the egress proxy, workers with egress can reach anything their bridge can route to,
+  including the host and its LAN. Per-destination filtering is tracked in #16.
 - Workers share the host kernel. For stronger isolation use a dedicated engine host, or a
   runtime such as gVisor configured as the engine default.
 - `core.symlinks=false` means repository symlinks appear as small text files in the agent's
