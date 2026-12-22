@@ -1,6 +1,6 @@
 # ADR 0010: OpenCode never holds the API key; a gateway does
 
-**Status:** proposed (#80).
+**Status:** accepted (#80). Not implemented yet.
 
 **Context.** Goblins runs two agents, Claude Code and Codex, on subscription logins unless Claude
 Code is given an API key on purpose (ADR 0011). A third, OpenCode, is wanted for API-key
@@ -492,30 +492,24 @@ needs it.
   no other function and shares nothing with workloads but its port.
 - Like other agents, OpenCode cannot run commands, so each test cycle costs one workflow loop.
 
-## Decisions needed
+## Decisions made
 
-New, from the review:
+Approved on 2026-12-22, each with the alternative that was set aside:
 
-1. **Research through the worker only**, with no direct proxy access for OpenCode? *Recommended.*
-   It costs step 8 on top of direct access, which could only read documentation.
-2. **Keep the workspace out of the worker?** *Recommended.* OpenCode passes the files a command
-   needs. Mounting it read-only would be easier for large programs, but every tool there could
-   then read everything.
-3. **Exact host names only** in `research.allow`? *Recommended.* Wildcards are easier to write,
-   and let data out through DNS.
-4. **Require Docker Engine 28** for this agent? *Recommended.* Older engines leave services on the
-   host reachable.
-5. **One request at a time and 8,192 output tokens per request** as defaults? *Recommended*, to
-   adjust after the first real runs.
-
-Still open:
-
-6. **Keys in a separate `gateway.yaml`** that the orchestrator never reads? *Recommended.* The
-   alternative, as in the issue's example, is one file and a wider exposure.
-7. **A driver inside the image** rather than attach in the runtime contract? *Recommended.*
-8. **OpenAI Chat Completions only at first?** *Recommended.* Other native APIs would follow on
-   demand.
-9. **`max_run_tokens` required, with no default?** *Recommended.*
+1. **Research goes through the worker only.** OpenCode has no direct access to the proxy, which
+   could only read documentation.
+2. **The worker never gets the workspace.** OpenCode passes the files a command needs. Mounting it
+   read-only would be easier for large programs, but every tool there could then read everything.
+3. **`research.allow` takes exact host names only.** Wildcards are easier to write, and let data
+   out through DNS.
+4. **This agent requires Docker Engine 28.** Older engines leave services on the host reachable.
+5. **One request at a time and 8,192 output tokens per request** are the defaults, to adjust after
+   the first real runs.
+6. **Provider keys are in a separate `gateway.yaml`** that the orchestrator never reads. One file,
+   as in the issue's example, would expose them more widely.
+7. **A driver inside the image** talks to OpenCode, rather than attach in the runtime contract.
+8. **Only OpenAI Chat Completions at first.** Other native APIs would follow on demand.
+9. **`max_run_tokens` is required, with no default.**
 
 ## Evidence
 
