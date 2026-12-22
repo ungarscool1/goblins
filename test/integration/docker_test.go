@@ -22,17 +22,19 @@ import (
 
 const testImage = "alpine:3.22"
 
-func engine(t *testing.T) *docker.Runtime {
-	t.Helper()
+func engineHost() string {
 	host := os.Getenv("DOCKER_HOST")
-	if host == "" {
-		if home, _ := os.UserHomeDir(); home != "" {
-			if _, err := os.Stat(home + "/.docker/run/docker.sock"); err == nil {
-				host = "unix://" + home + "/.docker/run/docker.sock"
-			}
+	if home, _ := os.UserHomeDir(); host == "" && home != "" {
+		if _, err := os.Stat(home + "/.docker/run/docker.sock"); err == nil {
+			host = "unix://" + home + "/.docker/run/docker.sock"
 		}
 	}
-	r, err := docker.New("docker", docker.Options{Host: host, PullMissing: true, Network: "goblins-test-workers"})
+	return host
+}
+
+func engine(t *testing.T) *docker.Runtime {
+	t.Helper()
+	r, err := docker.New("docker", docker.Options{Host: engineHost(), PullMissing: true, Network: "goblins-test-workers"})
 	if err != nil {
 		t.Fatal(err)
 	}

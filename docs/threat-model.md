@@ -46,6 +46,7 @@ GitHub, Anthropic or Docker being compromised.
 | Docker socket in a worker             | Only named volumes can be expressed                          | Go code     |
 | A sandbox gets a secret or a login    | Trust is part of every workload: sandboxes with secrets or login volumes are refused by every runtime ([ADR 0008](adr/0008-runner-and-sandbox.md)) | Go code |
 | Agent sends the workspace anywhere    | With `egress_proxy`: an internal network, and tunnels to listed hosts only, checked after resolving | Docker or Kubernetes network, proxy |
+| Agent behind the proxy, or repository code in a check with services, reaches a service on the Docker host | Internal bridge networks leave the host without an address on them, over IPv4 and IPv6. Bridge networks on Docker Engine 28 or later only ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)) | Docker network |
 | Hooks or filters planted in the workspace | Never run where a token is: publishing reads a bundle into a fresh repository, hooks are off everywhere | Workflow of workloads, Git |
 | Deploys onto a target another task uses | Exclusive leases in the database; a failed reset keeps the target reserved for a person | Go code, database |
 | A ticket or agent adds an environment step or target | Steps, targets and their credentials come from the operator's configuration only | Go code |
@@ -138,3 +139,10 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
 10. **An external provider is not sandboxed.** It runs as the orchestrator's user, and can read that
    user's files, such as the database and key files. Install only programs you trust, or run them
    through a sandboxing wrapper ([external-providers.md](external-providers.md)).
+11. **Before Docker Engine 28, internal bridge networks reach the host.** So does an egress network created
+    before Goblins asked for isolation, until you recreate it. Agents behind the proxy and checks with
+    services can then connect to whatever listens on all of the host's addresses. If you point
+    `egress_network` at a network that is not a bridge, such as macvlan or overlay, Goblins cannot tell
+    whether it reaches the host, on any engine. In each case it logs a warning rather than refusing, so
+    as not to stop installations that work
+    ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)).

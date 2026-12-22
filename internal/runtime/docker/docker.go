@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -60,6 +61,7 @@ type Options struct {
 	// EgressNetwork, which is internal, and get it as their HTTPS proxy.
 	EgressProxy   string
 	EgressNetwork string
+	Log           *slog.Logger
 }
 
 // Runtime implements core.ExecutionRuntime.
@@ -83,6 +85,9 @@ func New(name string, o Options) (*Runtime, error) {
 	}
 	if o.User == "" {
 		o.User = defaultUser
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
 	}
 	if o.User == "0" || o.User == "root" || strings.HasPrefix(o.User, "0:") {
 		return nil, core.Errorf(core.KindInvalid, "docker.config", "workers cannot run as root")
@@ -117,7 +122,7 @@ func Register(reg *providers.Registry) {
 			host, _ = deps.Getenv("DOCKER_HOST")
 		}
 		return New(name, Options{
-			Host: host, Network: opts.String("network"), User: opts.String("user"),
+			Log: deps.Log, Host: host, Network: opts.String("network"), User: opts.String("user"),
 			PullMissing: opts.Bool("pull_missing", true), DiskLimits: opts.Bool("disk_limits", false),
 			EgressProxy: opts.String("egress_proxy"), EgressNetwork: opts.String("egress_network"),
 			Defaults: core.Resources{MemoryBytes: int64(opts.Int("memory_mb", 4096)) << 20, CPUs: float64(opts.Int("cpus", 2)), PIDs: int64(opts.Int("pids", 512))},

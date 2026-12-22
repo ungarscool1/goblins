@@ -2,8 +2,6 @@ package docker
 
 import (
 	"context"
-	"net/http"
-	"net/url"
 
 	"github.com/ungarscool1/goblins/internal/core"
 	"github.com/ungarscool1/goblins/internal/runtime"
@@ -41,25 +39,7 @@ func (r *Runtime) ensureEgress(ctx context.Context) error {
 	if ok {
 		return nil
 	}
-	name := r.egressNetwork()
-	var nw struct {
-		Internal bool `json:"Internal"`
-	}
-	_, err := r.call(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, &nw)
-	switch {
-	case core.IsKind(err, core.KindNotFound):
-		_, err = r.call(ctx, http.MethodPost, "/networks/create", map[string]any{
-			"Name": name, "Driver": "bridge", "Internal": true, "CheckDuplicate": true,
-			"Labels": map[string]string{"goblins.managed": "true"}}, nil)
-		if core.IsKind(err, core.KindConflict) {
-			err = nil
-		}
-	case err == nil && !nw.Internal:
-		return core.Errorf(core.KindInvalid, "docker.network",
-			"network %s must be internal when egress_proxy is set, or workloads could bypass it",
-			name)
-	}
-	if err != nil {
+	if err := r.ensureInternal(ctx, r.egressNetwork(), nil); err != nil {
 		return err
 	}
 	r.mu.Lock()
