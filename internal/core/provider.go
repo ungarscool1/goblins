@@ -76,6 +76,7 @@ const (
 	CapRuntimeVolumeList     Capability = "runtime.volumes.list"
 	CapRuntimeNetworkNone    Capability = "runtime.network.none"
 	CapRuntimeNetworkEgress  Capability = "runtime.network.egress"
+	CapRuntimeNetworkModel   Capability = "runtime.network.model"
 	CapRuntimeResourceLimits Capability = "runtime.resources.limits"
 	CapRuntimeDiskLimits     Capability = "runtime.resources.disk"
 	CapRuntimeReadOnlyRoot   Capability = "runtime.security.read_only_root"

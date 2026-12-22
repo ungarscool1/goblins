@@ -12,6 +12,7 @@ runtimes:
       network: goblins-workers            # bridge for workloads that need egress
       user: "10001:10001"                 # root is refused
       pull_missing: true
+      # model_gateway, model_network: see "The model network"
       disk_limits: false                  # true only if the storage driver supports size limits
       memory_mb: 4096
       cpus: 2
@@ -27,7 +28,7 @@ runtimes:
 | Privileged mode    | Never. A workload asking for it, GPUs or KVM is refused      |
 | Mounts             | Named volumes only: a host path, including the Docker socket, cannot be expressed |
 | Root filesystem    | Read-only for all Goblins workloads, with a memory-backed `/tmp` that allows execution, since test runners such as `go test` run binaries from it |
-| Network            | `none`, a bridge with inter-container traffic disabled, or an internal network [isolated from the host](#internal-networks-and-the-docker-host) |
+| Network            | `none`, a bridge with inter-container traffic disabled, an internal network [isolated from the host](#internal-networks-and-the-docker-host), or [the model network](#the-model-network) |
 | Limits             | Memory (no swap on top), CPU, PIDs; per-container deadline   |
 
 Deadlines are stored as a container label, so they still apply after the orchestrator
@@ -132,6 +133,45 @@ stops the proxy, fails to replace the network, and has to be recovered with the 
 
 This does not cover `network`, the bridge for egress without a proxy, which reaches the host by
 design.
+
+## The model network
+
+A workload on the `model` network reaches the [model gateway](model-gateway.md) and nothing else: no
+internet, no host, no DNS. **No agent uses it yet**: it is for OpenCode
+([ADR 0010](adr/0010-opencode-credential-gateway.md)). Start the gateway with
+`COMPOSE_PROFILES=model`, and set:
+
+```yaml
+runtimes:
+  docker:
+    type: docker
+    options:
+      model_gateway: http://model-gateway:8080
+      model_network: goblins-personal-model   # Compose creates it; goblins-model by default
+```
+
+`model_gateway` is a host name and a port. Goblins asks the engine for the address of the one
+container with that name on `model_network`, and gives it to the workload as a hosts entry. The
+workload's DNS server is `127.0.0.1`, so Docker's own resolver answers for containers on the same
+network and has nowhere to send other names.
+
+Before every run, Goblins checks the network. **Unlike the networks above, it refuses what it cannot
+verify**, and there is no setting to accept it:
+
+| Refused | What to do |
+| ------- | ---------- |
+| An engine before 28, or one that hides its version | Upgrade it, or let the proxy in front of it allow `/version`. |
+| No network of that name | Start the gateway. Goblins does not create the network, as the gateway has to be on it. |
+| A network that is not an internal bridge with gateway mode `isolated`, for both IPv4 and IPv6 | Remove it and let Compose create it again. |
+| No container with the gateway's name on it, or several | Start the gateway, once. |
+| `model_network` is also `network` or `egress_network` | Give it a name of its own. |
+| A container that is on another network too | Remove it, if it is left from an earlier attempt. |
+
+`goblins doctor` makes the same checks, and so does the log at startup.
+
+Two limits remain. Runs share this network, so two compromised runs could talk to each other. And
+Docker does not filter ports, so a run also reaches the gateway's canary port, which serves nothing.
+Attach nothing else to this network: runs could reach it.
 
 ## Known limitations
 

@@ -5,9 +5,9 @@ them never do. An agent run gets a short-lived **run token** instead. The gatewa
 request, replaces the token with the key, and forwards to one fixed provider.
 [ADR 0010](adr/0010-opencode-credential-gateway.md) explains why.
 
-> **Nothing in Goblins uses the gateway yet.** It is the first part of OpenCode support (#80). There
-> is no agent, network policy, Compose service or Helm template for it, and no option in
-> `goblins.yaml`. It has only been tested against a fake provider.
+> **No agent uses the gateway yet.** It is part of OpenCode support (#80). You can run it, with the
+> network that makes it the only thing a run reaches, but there is nothing to connect to it. It has
+> only been tested against a fake provider.
 
 > **Set a spending cap at your provider.** It is the only financial guarantee. The gateway's own
 > limit, `max_run_tokens`, is best effort: see [Limits](#limits).
@@ -24,12 +24,60 @@ goblins model-gateway --config gateway.yaml
 | `--listen` | `0.0.0.0:8080` | Where runs send requests |
 | `--canary-listen` | `0.0.0.0:8081` | The canary port, described below |
 
-Run one replica only, since usage is counted in memory. Give it a network that agents can reach and
-the internet cannot. It speaks plain HTTP to agents, and HTTPS to providers.
+Run one replica only, since usage is counted in memory. It speaks plain HTTP to agents, and HTTPS to
+providers.
 
-**The canary port** accepts connections and closes them. Network policies will forbid agents to reach
-it, so a workload that can connect to it knows its policy is not in force. If this port fails, the
+**The canary port** accepts connections and closes them. The network policy of runs forbids them to
+reach it, so one that can connect to it knows its policy is not in force. If this port fails, the
 gateway stops.
+
+### With Compose
+
+It needs Docker Engine 28 or later. The gateway's files go in `deploy/compose/gateway`, which the
+orchestrator does not mount. Never put a provider key in `secrets`, which it does.
+
+```bash
+mkdir -p gateway && cp gateway.example.yaml gateway/gateway.yaml
+```
+
+```bash
+openssl rand -hex 32 > gateway/run-token-key
+```
+
+Edit `gateway/gateway.yaml`, put the provider's key in `gateway/provider-key`, and make both keys
+readable by user 65532 only, as in the [quickstart](quickstart.md). Then add `COMPOSE_PROFILES=model`
+to `.env`, set `model_gateway` and `model_network` in `goblins.yaml`
+([docker-runtime.md](docker-runtime.md#the-model-network)), and run `docker compose up -d`.
+`goblins doctor` says `model network ready`.
+
+### On Kubernetes
+
+```yaml
+# values: model gateway
+modelGateway:
+  enabled: true
+  config: |
+    run_token_key_file: /run/secrets/run-token/key
+    upstreams:
+      hosted:
+        base_url: https://api.example.com/v1
+        api_key_file: /run/secrets/provider/key
+        models: [some-model]
+  runTokenKey: {name: goblins-run-token}     # a Secret with the key run-token-key
+  secrets:
+    files:
+      provider: {name: goblins-provider-key, items: {api-key: key}}
+```
+
+`modelGateway.secrets`, `podAnnotations`, `serviceAccount.annotations`, `deploymentAnnotations`,
+`extraVolumes` and `extraVolumeMounts` work as those of the control plane do, so its
+[examples for each secret provider](kubernetes.md#secrets) apply. An injector that needs a service
+account token also needs `modelGateway.serviceAccount.automountToken: true`.
+
+The gateway runs in the release namespace, with an identity of its own. Neither workloads nor the
+control plane's role can read its Secrets, and the chart refuses to give the control plane a Secret
+named in `modelGateway.secrets`. If you replace `config`, the chart's `goblins.yaml`, set
+`model_gateway` and `model_gateway_namespace` in it ([kubernetes.md](kubernetes.md#the-model-network)).
 
 ## Configuration
 

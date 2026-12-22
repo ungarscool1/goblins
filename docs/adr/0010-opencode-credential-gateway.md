@@ -1,7 +1,7 @@
 # ADR 0010: OpenCode never holds the API key; a gateway does
 
-**Status:** accepted (#80). Steps 1 and 2 of the [implementation](#implementation-in-small-pull-requests)
-are done; nothing uses the gateway yet.
+**Status:** accepted (#80). Steps 1 to 3 of the [implementation](#implementation-in-small-pull-requests)
+are done; no agent uses the gateway yet.
 
 **Context.** Goblins runs two agents, Claude Code and Codex, on subscription logins unless Claude
 Code is given an API key on purpose (ADR 0011). A third, OpenCode, is wanted for API-key
@@ -461,10 +461,11 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
 
 1. Done in PR #89: `billing_mode` and the reviewer list rule.
 2. Done: `goblins model-gateway` ([model-gateway.md](../model-gateway.md)): tokens, injection, reservations, the canary port, and its tests.
-3. The `model` network policy on Docker and Kubernetes, without DNS, with the guard, the
-   exact-match check, the warning about other policies, and Compose and Helm support. [PR
-   #91](https://github.com/ungarscool1/goblins/pull/91), still open, isolates the bridges of
-   today's internal networks. There, an older engine only gets a warning. Here it is refused.
+3. Done: the `model` network policy on [Docker](../docker-runtime.md#the-model-network) and
+   [Kubernetes](../kubernetes.md#the-model-network), without DNS, with the guard, the exact-match
+   check, the warning about other policies, and Compose and Helm support. [PR
+   #91](https://github.com/ungarscool1/goblins/pull/91) isolated the bridges of the other internal
+   networks. There, an older engine only gets a warning. Here it is refused.
 4. The OpenCode image and ACP driver, tested against a fake ACP server.
 5. The adversarial suite against the pinned OpenCode, in CI, with a k3s job for the policy window.
    It adds this design's limits to `docs/threat-model.md`.

@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ungarscool1/goblins/internal/core"
@@ -61,7 +62,11 @@ type Options struct {
 	// EgressNetwork, which is internal, and get it as their HTTPS proxy.
 	EgressProxy   string
 	EgressNetwork string
-	Log           *slog.Logger
+	// ModelGateway, when set, is all that workloads on the model network reach. ModelNetwork is
+	// the isolated bridge they share with it, which the gateway's deployment creates.
+	ModelGateway string
+	ModelNetwork string
+	Log          *slog.Logger
 }
 
 // Runtime implements core.ExecutionRuntime.
@@ -73,6 +78,9 @@ type Runtime struct {
 	mu     sync.Mutex
 	cancel map[string]bool
 	netOK  bool
+
+	modelHost string      // the gateway's host name
+	isolates  atomic.Bool // the engine is known to isolate bridges
 }
 
 // New returns a runtime.
@@ -92,11 +100,15 @@ func New(name string, o Options) (*Runtime, error) {
 	if o.User == "0" || o.User == "root" || strings.HasPrefix(o.User, "0:") {
 		return nil, core.Errorf(core.KindInvalid, "docker.config", "workers cannot run as root")
 	}
+	modelHost, err := o.checkModel()
+	if err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(o.Host)
 	if err != nil {
 		return nil, core.Errorf(core.KindInvalid, "docker.config", "invalid host")
 	}
-	r := &Runtime{name: name, opts: o, cancel: map[string]bool{}}
+	r := &Runtime{name: name, opts: o, cancel: map[string]bool{}, modelHost: modelHost}
 	transport := &http.Transport{MaxIdleConns: 8, IdleConnTimeout: 30 * time.Second}
 	switch u.Scheme {
 	case "unix":
@@ -125,6 +137,7 @@ func Register(reg *providers.Registry) {
 			Log: deps.Log, Host: host, Network: opts.String("network"), User: opts.String("user"),
 			PullMissing: opts.Bool("pull_missing", true), DiskLimits: opts.Bool("disk_limits", false),
 			EgressProxy: opts.String("egress_proxy"), EgressNetwork: opts.String("egress_network"),
+			ModelGateway: opts.String("model_gateway"), ModelNetwork: opts.String("model_network"),
 			Defaults: core.Resources{MemoryBytes: int64(opts.Int("memory_mb", 4096)) << 20, CPUs: float64(opts.Int("cpus", 2)), PIDs: int64(opts.Int("pids", 512))},
 		})
 	})
@@ -136,6 +149,9 @@ func (r *Runtime) Info() core.ProviderInfo {
 	caps := []core.Capability{core.CapRuntimeVolumes, core.CapRuntimeVolumeList, core.CapRuntimeServices, core.CapRuntimeNetworkNone, core.CapRuntimeNetworkEgress, core.CapRuntimeResourceLimits, core.CapRuntimeReadOnlyRoot}
 	if r.opts.DiskLimits {
 		caps = append(caps, core.CapRuntimeDiskLimits)
+	}
+	if r.offersModel() {
+		caps = append(caps, core.CapRuntimeNetworkModel)
 	}
 	return core.ProviderInfo{Kind: core.ProviderRuntime, Type: typeName, Name: r.name, ContractVersion: core.ContractVersion, Capabilities: caps}
 }
@@ -224,6 +240,8 @@ type hostConfig struct {
 	Privileged     bool              `json:"Privileged"`
 	Init           bool              `json:"Init"`
 	StorageOpt     map[string]string `json:"StorageOpt,omitempty"`
+	ExtraHosts     []string          `json:"ExtraHosts,omitempty"`
+	DNS            []string          `json:"Dns,omitempty"`
 }
 
 type containerCreate struct {
@@ -265,10 +283,10 @@ func (r *Runtime) buildCreate(spec core.WorkloadSpec, deadline time.Time) (conta
 		}
 		hc.Mounts = append(hc.Mounts, mountSpec{Type: "volume", Source: m.Volume, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
-	switch spec.Network {
-	case core.NetworkNone:
-		hc.NetworkMode = "none"
-	case core.NetworkEgress:
+	// Without a mode, the engine would use its default bridge. The model network is set once it
+	// is verified.
+	hc.NetworkMode = "none"
+	if spec.Network == core.NetworkEgress {
 		hc.NetworkMode = r.egressNetwork()
 	}
 	if len(spec.Services) > 0 {
@@ -302,6 +320,14 @@ func (r *Runtime) buildCreate(spec core.WorkloadSpec, deadline time.Time) (conta
 
 // Create implements core.ExecutionRuntime.
 func (r *Runtime) Create(ctx context.Context, spec core.WorkloadSpec) (core.WorkloadStatus, error) {
+	var model *modelRoute
+	if spec.Network == core.NetworkModel && r.opts.ModelGateway != "" {
+		// First, as it says why this network cannot be had, where the capability is just missing.
+		var err error
+		if model, err = r.modelRoute(ctx); err != nil {
+			return core.WorkloadStatus{}, err
+		}
+	}
 	if err := core.CheckWorkloadSpec(r, spec); err != nil {
 		return core.WorkloadStatus{}, err
 	}
@@ -312,6 +338,9 @@ func (r *Runtime) Create(ctx context.Context, spec core.WorkloadSpec) (core.Work
 	body, err := r.buildCreate(spec, deadline)
 	if err != nil {
 		return core.WorkloadStatus{}, err
+	}
+	if model != nil {
+		model.confine(&body.HostConfig, r.modelHost)
 	}
 	if spec.Network == core.NetworkEgress {
 		if err := r.ensureEgress(ctx); err != nil {
@@ -342,6 +371,9 @@ func (r *Runtime) Create(ctx context.Context, spec core.WorkloadSpec) (core.Work
 			return st, nil
 		}
 	default:
+		return core.WorkloadStatus{}, err
+	}
+	if err := r.checkAttached(ctx, spec.Name, model); err != nil {
 		return core.WorkloadStatus{}, err
 	}
 	if _, err := r.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(spec.Name)+"/start", nil, nil); err != nil {

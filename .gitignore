@@ -10,3 +10,4 @@ deploy/compose/.env
 .claude/
 deploy/compose/goblins.yaml
 deploy/compose/secrets/
+deploy/compose/gateway/

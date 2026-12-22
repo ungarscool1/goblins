@@ -42,6 +42,9 @@ func Register(reg *providers.Registry) {
 			GPUResource: opts.String("gpu_resource"), KVMResource: opts.String("kvm_resource"),
 			SplitStreams: opts.Bool("split_streams", false),
 			EgressProxy:  opts.String("egress_proxy"), GuardImage: opts.String("guard_image"),
+			ModelGateway:          opts.String("model_gateway"),
+			ModelGatewayNamespace: opts.String("model_gateway_namespace"),
+			ModelCanaryPort:       opts.Int("model_canary_port", 0), Log: deps.Log,
 			Defaults: core.Resources{MemoryBytes: int64(opts.Int("memory_mb", 4096)) << 20,
 				CPUs: float64(opts.Int("cpus", 2))},
 		})

@@ -92,6 +92,26 @@ services:
       GOBLINS_EGRESS_ALLOW: ${GOBLINS_EGRESS_ALLOW:-api.anthropic.com,claude.ai,console.anthropic.com,platform.claude.com,github.com}
     networks: [default, egress]
 
+  # Optional model gateway, which holds provider API keys so that agents never do. Runs on the
+  # `model` network reach it and nothing else. No agent uses it yet. It needs Docker Engine 28.
+  # Its files are in ./gateway, which the orchestrator does not mount. Enable with
+  # COMPOSE_PROFILES=model and see docs/model-gateway.md.
+  model-gateway:
+    profiles: [model]
+    image: goblins:${GOBLINS_VERSION:-dev}
+    command: ["model-gateway", "--config", "/etc/goblins-gateway/gateway.yaml"]
+    healthcheck:
+      test: ["CMD", "goblins", "healthcheck", "--url", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      start_period: 10s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - ./gateway:/etc/goblins-gateway:ro
+    networks: [default, model]
+
   # Worker images, built with: docker compose --profile images build
   image-agent:
     profiles: [images]
@@ -121,6 +141,14 @@ networks:
       # Engine 28; on 27, set the variable to nat. See docs/docker-runtime.md.
       com.docker.network.bridge.gateway_mode_ipv4: ${GOBLINS_EGRESS_GATEWAY_MODE:-isolated}
       com.docker.network.bridge.gateway_mode_ipv6: ${GOBLINS_EGRESS_GATEWAY_MODE:-isolated}
+  model:
+    # Only the gateway and its runs are on it. It must match model_network in goblins.yaml, which
+    # refuses it unless it is an isolated bridge, so there is no setting for older engines.
+    name: ${GOBLINS_MODEL_NETWORK:-goblins-personal-model}
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
 
 volumes:
   agent-config:

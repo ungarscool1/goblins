@@ -49,6 +49,9 @@ runtimes:
       # With COMPOSE_PROFILES=egress, agents reach only the hosts the proxy allows:
       # egress_proxy: http://egress-proxy:3128
       # egress_network: goblins-personal-egress
+      # With COMPOSE_PROFILES=model, the network for agents that use the model gateway:
+      # model_gateway: http://model-gateway:8080
+      # model_network: goblins-personal-model
 
 validations:
   checks:

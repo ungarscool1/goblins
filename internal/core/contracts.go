@@ -241,7 +241,18 @@ type NetworkPolicy string
 const (
 	NetworkNone   NetworkPolicy = "none"
 	NetworkEgress NetworkPolicy = "egress"
+	// NetworkModel reaches the model gateway's port and nothing else, DNS included. A runtime
+	// that cannot verify that refuses the workload: there is no weaker form (ADR 0010).
+	NetworkModel NetworkPolicy = "model"
 )
+
+// ModelNetworkChecker is implemented by runtimes that can offer NetworkModel. It says, without
+// starting anything, why a workload asking for it would be refused now, if it would, and names
+// whatever else could let such a workload out, which the runtime does not refuse. It has nothing
+// to say if no model gateway is set up.
+type ModelNetworkChecker interface {
+	CheckModelNetwork(ctx context.Context) (warnings []string, err error)
+}
 
 // Resources bounds a workload. Zero means the runtime's configured default.
 type Resources struct {
@@ -321,6 +332,8 @@ func CheckWorkloadSpec(rt ExecutionRuntime, spec WorkloadSpec) error {
 		req = append(req, CapRuntimeNetworkNone)
 	case NetworkEgress:
 		req = append(req, CapRuntimeNetworkEgress)
+	case NetworkModel:
+		req = append(req, CapRuntimeNetworkModel)
 	default:
 		return Errorf(KindInvalid, "runtime.create", "workload %s has no network policy", spec.Name)
 	}

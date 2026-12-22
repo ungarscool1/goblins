@@ -68,5 +68,14 @@ func (g *Guarded) ListVolumes(ctx context.Context,
 	return l.ListVolumes(ctx, labels)
 }
 
+// CheckModelNetwork implements core.ModelNetworkChecker when the runtime does.
+func (g *Guarded) CheckModelNetwork(ctx context.Context) ([]string, error) {
+	c, ok := g.ExecutionRuntime.(core.ModelNetworkChecker)
+	if !ok {
+		return nil, nil
+	}
+	return c.CheckModelNetwork(ctx)
+}
+
 // Unwrap returns the runtime underneath.
 func (g *Guarded) Unwrap() core.ExecutionRuntime { return g.ExecutionRuntime }

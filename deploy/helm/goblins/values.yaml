@@ -27,6 +27,10 @@ config: |
         {{- if .Values.egressProxy.enabled }}
         egress_proxy: http://goblins-egress-proxy.{{ include "goblins.workloadNamespace" . }}.svc:3128
         {{- end }}
+        {{- if .Values.modelGateway.enabled }}
+        model_gateway: http://goblins-model-gateway.{{ .Release.Namespace }}.svc:8080
+        model_gateway_namespace: {{ .Release.Namespace }}
+        {{- end }}
   projects: []
 
 # Where the control plane's secrets come from: Secrets of the release namespace, made by hand
@@ -102,6 +106,33 @@ egressProxy:
   enabled: false
   # A starting point: check the proxy's log for "egress denied" and adjust.
   allow: [api.anthropic.com, claude.ai, console.anthropic.com, platform.claude.com, github.com]
+
+# The model gateway, which holds provider API keys so that agents never do, and the network policy
+# that makes it the only thing they reach. No agent uses it yet. See docs/model-gateway.md.
+modelGateway:
+  enabled: false
+  # gateway.yaml, rendered with tpl. Keys never go here: name files or variables, filled below.
+  # run_token_key_file must be /run/secrets/run-token/key.
+  config: ""
+  # A Secret with the key that signs run tokens, at least 32 random characters. It is the only one
+  # that the control plane may have too.
+  runTokenKey: {name: "", key: run-token-key}
+  # The provider keys, in Secrets of the release namespace, given in the same way as the control
+  # plane's. The chart refuses a Secret that the control plane gets as well.
+  secrets:
+    env: []
+    envKeys: {}
+    files: {}
+  # As for the control plane. The gateway needs no access to the cluster. automountToken gives it
+  # its service account's token, which some secret injectors use.
+  serviceAccount: {annotations: {}, automountToken: false}
+  podAnnotations: {}
+  deploymentAnnotations: {}
+  extraVolumes: []
+  extraVolumeMounts: []
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
 
 # One pod for an interactive subscription login into the agent's volume:
 #   kubectl -n <workloads namespace> attach -it goblins-agent-login

@@ -52,4 +52,25 @@ spec:
             cidr: 0.0.0.0/0
             except: {{- toYaml .Values.workloads.egressExcept | nindent 14 }}
     {{- end }}
+{{- if .Values.modelGateway.enabled }}
+---
+# Workloads on the model network: the model gateway's port, and no DNS. Goblins compares this spec
+# with the one it expects before every run, and refuses the run on any difference.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goblins-workloads-model
+  namespace: {{ $ns }}
+  labels: {{- include "goblins.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/managed-by: goblins, goblins.dev/network: model}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: goblins, app.kubernetes.io/component: model-gateway}}
+      ports: [{protocol: TCP, port: 8080}]
+{{- end }}
 {{- end }}
