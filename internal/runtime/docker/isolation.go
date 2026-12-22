@@ -19,6 +19,16 @@ const (
 	isolatingAPI = 48
 )
 
+// One of these is logged for an internal network that is not known to be isolated from the host.
+const (
+	warnOldEngine = "workloads on this network can reach services on the Docker host: " +
+		"isolating it needs Docker Engine 28 or later"
+	warnNotIsolated = "workloads on this network can reach services on the Docker host: " +
+		"it was created without an isolated gateway and has to be recreated"
+	warnUnverified = "cannot verify that this network is isolated from the Docker host: " +
+		"that is only known for bridge networks"
+)
+
 type network struct {
 	Driver   string            `json:"Driver"`
 	Internal bool              `json:"Internal"`
@@ -26,11 +36,10 @@ type network struct {
 	Options  map[string]string `json:"Options"`
 }
 
-// hostReachable tells whether the host has an address on the network, which makes whatever
+// hostReachable tells whether the host has an address on a bridge network, which makes whatever
 // listens on all of the host's addresses reachable from it.
 func (n network) hostReachable() bool {
-	return n.Driver == "bridge" &&
-		(n.Options[gatewayMode4] != isolated || n.IPv6 && n.Options[gatewayMode6] != isolated)
+	return n.Options[gatewayMode4] != isolated || n.IPv6 && n.Options[gatewayMode6] != isolated
 }
 
 // ensureInternal makes sure an internal network exists. Internal only means no route out: the
@@ -51,16 +60,16 @@ func (r *Runtime) ensureInternal(ctx context.Context, name string, labels map[st
 	}
 	_, err = r.call(ctx, http.MethodPost, "/networks/create", body, nil)
 	if core.IsKind(err, core.KindConflict) {
-		err = r.checkInternal(ctx, name, isolates)
+		return r.checkInternal(ctx, name, isolates)
 	}
 	if err == nil && !isolates {
-		r.opts.Log.Warn("workloads on this network can reach services on the Docker host: "+
-			"isolating it needs Docker Engine 28 or later", "network", name)
+		r.opts.Log.Warn(warnOldEngine, "network", name)
 	}
 	return err
 }
 
-// checkInternal looks at a network that was there already, such as the one Compose creates.
+// checkInternal looks at a network that was there already, such as the one Compose creates. It may
+// use any driver, and the gateway mode says nothing about the others, whatever the engine.
 func (r *Runtime) checkInternal(ctx context.Context, name string, isolates bool) error {
 	var n network
 	if _, err := r.call(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, &n); err != nil {
@@ -70,9 +79,13 @@ func (r *Runtime) checkInternal(ctx context.Context, name string, isolates bool)
 		return core.Errorf(core.KindInvalid, "docker.network",
 			"network %s must be internal, or workloads on it could reach anything", name)
 	}
-	if isolates && n.hostReachable() {
-		r.opts.Log.Warn("workloads on this network can reach services on the Docker host: "+
-			"it was created without an isolated gateway and has to be recreated", "network", name)
+	switch {
+	case n.Driver != "bridge":
+		r.opts.Log.Warn(warnUnverified, "network", name, "driver", n.Driver)
+	case !isolates:
+		r.opts.Log.Warn(warnOldEngine, "network", name)
+	case n.hostReachable():
+		r.opts.Log.Warn(warnNotIsolated, "network", name)
 	}
 	return nil
 }

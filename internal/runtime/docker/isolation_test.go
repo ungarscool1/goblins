@@ -38,28 +38,42 @@ func networkHandler(version, existing string, created *createdNetwork) http.Hand
 }
 
 func TestInternalNetworksAreIsolatedWhereTheEngineCan(t *testing.T) {
+	const v27 = `{"ApiVersion":"1.47"}`
 	const v28 = `{"ApiVersion":"1.48"}`
 	const plain = `"Driver":"bridge","Internal":true`
 	const options = `"Options":{"` + gatewayMode4 + `":"isolated"`
 	cases := []struct {
 		name, version, existing string
-		isolated, warns         bool
+		isolated                bool
+		warning, driver         string
 		kind                    core.ErrorKind
 	}{
 		{name: "engine 28", version: v28, isolated: true},
 		{name: "later engine", version: `{"ApiVersion":"2.0"}`, isolated: true},
-		{name: "engine 27", version: `{"ApiVersion":"1.47"}`, warns: true},
-		{name: "version refused", warns: true},
+		{name: "engine 27", version: v27, warning: warnOldEngine},
+		{name: "version refused", warning: warnOldEngine},
 		{name: "existing, plain", version: v28, existing: `{` + plain + `}`,
-			isolated: true, warns: true},
+			isolated: true, warning: warnNotIsolated},
 		{name: "existing, isolated", version: v28, existing: `{` + plain + `,` + options + `}}`,
 			isolated: true},
 		{name: "existing, IPv6 open", version: v28,
-			existing: `{` + plain + `,"EnableIPv6":true,` + options + `}}`, isolated: true, warns: true},
+			existing: `{` + plain + `,"EnableIPv6":true,` + options + `}}`, isolated: true,
+			warning: warnNotIsolated},
 		{name: "existing, option ignored by the engine", version: `{"ApiVersion":"1.45"}`,
-			existing: `{` + plain + `,` + options + `}}`, warns: true},
-		{name: "existing, not a bridge", version: v28,
-			existing: `{"Driver":"macvlan","Internal":true}`, isolated: true},
+			existing: `{` + plain + `,` + options + `}}`, warning: warnOldEngine},
+		{name: "existing, macvlan", version: v28, existing: `{"Driver":"macvlan","Internal":true}`,
+			isolated: true, warning: warnUnverified, driver: "macvlan"},
+		{name: "existing, overlay with the option", version: v28,
+			existing: `{"Driver":"overlay","Internal":true,` + options + `}}`,
+			isolated: true, warning: warnUnverified, driver: "overlay"},
+		{name: "existing, unknown driver", version: v28,
+			existing: `{"Driver":"some-plugin","Internal":true}`,
+			isolated: true, warning: warnUnverified, driver: "some-plugin"},
+		{name: "existing, no driver", version: v28, existing: `{"Internal":true}`,
+			isolated: true, warning: warnUnverified, driver: `""`},
+		{name: "existing, macvlan on engine 27", version: v27,
+			existing: `{"Driver":"macvlan","Internal":true}`,
+			warning:  warnUnverified, driver: "macvlan"},
 		{name: "existing, not internal", version: v28,
 			existing: `{"Driver":"bridge","Internal":false}`, isolated: true, kind: core.KindInvalid},
 	}
@@ -77,10 +91,26 @@ func TestInternalNetworksAreIsolatedWhereTheEngineCan(t *testing.T) {
 			if !created.Internal || both != tc.isolated {
 				t.Errorf("created %+v", created)
 			}
-			warned := strings.Contains(log.String(), "can reach services on the Docker host")
-			if warned != tc.warns {
-				t.Errorf("warned = %v: %s", warned, log.String())
-			}
+			checkWarning(t, log.String(), tc.warning, tc.driver)
 		})
+	}
+}
+
+// checkWarning wants exactly the given message, or no log at all, so that a network never gets two.
+func checkWarning(t *testing.T, log, message, driver string) {
+	t.Helper()
+	lines := strings.Count(log, "\n")
+	if message == "" {
+		if lines != 0 {
+			t.Errorf("unexpected log: %s", log)
+		}
+		return
+	}
+	if lines != 1 || !strings.Contains(log, `msg="`+message+`" network=n`) {
+		t.Errorf("want only %q, got: %s", message, log)
+	}
+	if strings.Contains(log, "driver=") != (driver != "") ||
+		!strings.HasSuffix(log, "driver="+driver+"\n") && driver != "" {
+		t.Errorf("want driver %q, got: %s", driver, log)
 	}
 }

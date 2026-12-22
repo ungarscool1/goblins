@@ -101,7 +101,8 @@ its services. Internal only means no route out. By default the host still has an
 bridge, so anything listening on all of the host's addresses, such as SSH or a database, can be
 reached from it. Goblins and Compose therefore create these networks with
 `com.docker.network.bridge.gateway_mode_ipv4=isolated`, and the same for IPv6, which leaves the host
-without an address there. This needs **Docker Engine 28 or later**.
+without an address there. The guarantee covers **bridge networks on Docker Engine 28 or later**, and
+nothing else.
 
 Goblins keeps working where it cannot have this, with the protection it had before, and logs
 `workloads on this network can reach services on the Docker host` with the network's name:
@@ -112,6 +113,7 @@ Goblins keeps working where it cannot have this, with the protection it had befo
 | Engine 27, `egress` network from Compose | Compose fails with `unknown gateway mode isolated`. Upgrade the engine, or set `GOBLINS_EGRESS_GATEWAY_MODE=nat` in `.env`. |
 | Engine 26 or earlier, `egress` network from Compose | The engine ignores the option. Goblins checks the version, so it still warns. |
 | Existing egress network without the option | Goblins uses it and warns once per start. It never recreates it, as your proxy is attached to it. |
+| Existing egress network that is not a bridge, such as macvlan or overlay | Goblins uses it, on any engine, and logs `cannot verify that this network is isolated from the Docker host` with its driver instead. The option does not apply to other drivers: check yourself what the network reaches, or use a bridge. |
 | A proxy in front of the engine refuses `/version` | Treated as an engine before 28. The one in `compose.real.yaml` allows it. |
 
 Networks for services are created for each check, so they need nothing after an upgrade. To recreate
