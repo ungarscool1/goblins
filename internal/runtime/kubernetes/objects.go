@@ -141,6 +141,11 @@ func proxyPort(proxy string) (int, error) {
 	return strconv.Atoi(u.Port())
 }
 
+func (r *Runtime) policiesPath() string {
+	return "/apis/networking.k8s.io/v1/namespaces/" + url.PathEscape(r.o.Namespace) +
+		"/networkpolicies"
+}
+
 // ensurePolicies checks the policies exist, once per process, and creates those missing. The
 // Helm chart creates them, so its role only lets Goblins read them; one that exists is left as
 // it is, as an operator may have tightened it. Behind a proxy, an egress policy that still lets
@@ -152,8 +157,7 @@ func (r *Runtime) ensurePolicies(ctx context.Context) error {
 	if done {
 		return nil
 	}
-	base := "/apis/networking.k8s.io/v1/namespaces/" + url.PathEscape(r.o.Namespace) +
-		"/networkpolicies"
+	base := r.policiesPath()
 	for _, p := range r.policies() {
 		name := p["metadata"].(meta).Name
 		var existing policyObject

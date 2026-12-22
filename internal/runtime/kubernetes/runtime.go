@@ -2,8 +2,10 @@ package kubernetes
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -56,8 +58,19 @@ type Options struct {
 	// EgressProxy, when set, is the only way out for egress pods: their policy allows DNS and
 	// the proxy's pods, and nothing else.
 	EgressProxy string
-	// GuardImage runs the network guard of workloads with no network. It needs sh and nc.
+	// GuardImage runs the network guard of workloads with no network, or on the model network. It
+	// needs sh, nc and date.
 	GuardImage string
+	// ModelGateway, when set, is all that workloads on the model network reach, by the policy the
+	// chart creates. Its pods run in ModelGatewayNamespace. ModelCanaryPort is a port of theirs
+	// which that policy forbids.
+	ModelGateway          string
+	ModelGatewayNamespace string
+	ModelCanaryPort       int
+	// Resolve finds the gateway's address, which has to be one that pods can reach. By default,
+	// it asks the system's resolver.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	Log     *slog.Logger
 }
 
 // Runtime implements core.ExecutionRuntime on Kubernetes.
@@ -67,6 +80,10 @@ type Runtime struct {
 	c    *client
 	mu   sync.Mutex
 	nets bool
+
+	modelHost string
+	modelPort int
+	warned    []string // the last warnings about other policies
 }
 
 // New returns a runtime.
@@ -94,6 +111,13 @@ func New(name string, o Options) (*Runtime, error) {
 				"egress_proxy needs network_policies: true, or workloads could bypass the proxy")
 		}
 	}
+	modelHost, modelPort, err := o.checkModel()
+	if err != nil {
+		return nil, err
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
 	if len(o.EgressExcept) == 0 {
 		o.EgressExcept = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 			"169.254.0.0/16", "100.64.0.0/10"}
@@ -104,7 +128,7 @@ func New(name string, o Options) (*Runtime, error) {
 			*k = def
 		}
 	}
-	return &Runtime{name: name, o: o, c: c}, nil
+	return &Runtime{name: name, o: o, c: c, modelHost: modelHost, modelPort: modelPort}, nil
 }
 
 // Info implements core.Provider. Privileged pods are never offered.
@@ -114,6 +138,9 @@ func (r *Runtime) Info() core.ProviderInfo {
 		core.CapRuntimeNetworkEgress, core.CapRuntimeResourceLimits, core.CapRuntimeReadOnlyRoot}
 	if r.o.NetworkPolicies {
 		caps = append(caps, core.CapRuntimeNetworkNone)
+	}
+	if r.o.ModelGateway != "" {
+		caps = append(caps, core.CapRuntimeNetworkModel)
 	}
 	if r.o.DiskLimits {
 		caps = append(caps, core.CapRuntimeDiskLimits)
@@ -137,14 +164,13 @@ func (r *Runtime) Create(ctx context.Context, spec core.WorkloadSpec) (core.Work
 	if err := core.CheckWorkloadSpec(r, spec); err != nil {
 		return core.WorkloadStatus{}, err
 	}
-	p, err := r.buildPod(spec)
+	gateway, err := r.prepareNetwork(ctx, spec)
 	if err != nil {
 		return core.WorkloadStatus{}, err
 	}
-	if r.o.NetworkPolicies {
-		if err := r.ensurePolicies(ctx); err != nil {
-			return core.WorkloadStatus{}, err
-		}
+	p, err := r.buildPod(spec, gateway)
+	if err != nil {
+		return core.WorkloadStatus{}, err
 	}
 	// A mounted volume that does not exist yet is created, as Docker does: a pod waiting for
 	// a claim nobody makes would never start.
@@ -170,6 +196,18 @@ func (r *Runtime) Create(ctx context.Context, spec core.WorkloadSpec) (core.Work
 		r.ownSecret(ctx, spec.Name, created.Metadata.UID)
 	}
 	return r.status(created), nil
+}
+
+// prepareNetwork makes sure the policy of a workload's network exists. For the model network, it
+// also returns the gateway's address.
+func (r *Runtime) prepareNetwork(ctx context.Context, spec core.WorkloadSpec) (string, error) {
+	if spec.Network == core.NetworkModel {
+		return r.prepareModel(ctx, spec)
+	}
+	if !r.o.NetworkPolicies {
+		return "", nil
+	}
+	return "", r.ensurePolicies(ctx)
 }
 
 // Status implements core.ExecutionRuntime.
@@ -268,8 +306,9 @@ func (r *Runtime) status(p pod) core.WorkloadStatus {
 		}
 	default:
 		st.Phase = core.WorkloadPending
-		if cs != nil && cs.State.Waiting != nil && slices.Contains(fatalWaiting,
-			cs.State.Waiting.Reason) {
+		// The pod's own phase follows a failed guard a moment later.
+		if guardFailure(p) != nil || cs != nil && cs.State.Waiting != nil &&
+			slices.Contains(fatalWaiting, cs.State.Waiting.Reason) {
 			st.Phase, st.ExitCode = core.WorkloadFailed, 125
 		}
 	}
@@ -277,7 +316,8 @@ func (r *Runtime) status(p pod) core.WorkloadStatus {
 }
 
 // buildPod is pure, so tests can check the security posture of every pod without a cluster.
-func (r *Runtime) buildPod(spec core.WorkloadSpec) (pod, error) {
+// gateway is the model gateway's address, for a workload on its network.
+func (r *Runtime) buildPod(spec core.WorkloadSpec, gateway string) (pod, error) {
 	if spec.Image == "" || len(spec.Command) == 0 {
 		return pod{}, core.Errorf(core.KindInvalid, "kubernetes.create",
 			"workload needs an image and a command")
@@ -337,8 +377,11 @@ func (r *Runtime) buildPod(spec core.WorkloadSpec) (pod, error) {
 	}
 	s.Containers = []containerSpec{c}
 	// The guard comes first, so neither the services nor the check start before isolation.
-	if spec.Network == core.NetworkNone {
-		s.InitContainers = append(s.InitContainers, r.networkGuard(c.Resources))
+	switch spec.Network {
+	case core.NetworkNone:
+		s.InitContainers = append(s.InitContainers, r.guard(isolationScript, c.Resources))
+	case core.NetworkModel:
+		r.confineModel(s, gateway, c.Resources)
 	}
 	r.addServices(&p, spec)
 	return p, nil
@@ -409,6 +452,9 @@ func (r *Runtime) waitStarted(ctx context.Context, name string) error {
 		var p pod
 		if err := r.c.call(ctx, http.MethodGet, r.ns("pods")+"/"+objectName(name), nil,
 			&p); err != nil {
+			return err
+		}
+		if err := guardFailure(p); err != nil {
 			return err
 		}
 		if st := r.status(p); st.Phase != core.WorkloadPending || started(p) {

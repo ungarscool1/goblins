@@ -1,0 +1,8 @@
+# Copy to gateway/gateway.yaml, next to the key files it names. The orchestrator never sees that
+# directory. Names and models are examples; see docs/model-gateway.md.
+run_token_key_file: /etc/goblins-gateway/run-token-key
+upstreams:
+  hosted:
+    base_url: https://api.example.com/v1   # CHANGE ME
+    api_key_file: /etc/goblins-gateway/provider-key
+    models: [some-model]   # CHANGE ME

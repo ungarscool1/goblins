@@ -108,9 +108,8 @@ spec:
                   {{- end }}
             {{- end }}
             {{- end }}
-            {{- range $name, $ref := .Values.secrets.envKeys }}
-            - name: {{ $name }}
-              valueFrom: {secretKeyRef: {name: {{ required (printf "secrets.envKeys.%s.name is required" $name) $ref.name }}, key: {{ required (printf "secrets.envKeys.%s.key is required" $name) $ref.key }}}}
+            {{- with .Values.secrets.envKeys }}
+            {{- include "goblins.envKeys" (dict "keys" . "path" "secrets.envKeys") | trim | nindent 12 }}
             {{- end }}
           {{- with concat (compact (list .Values.existingSecret)) .Values.secrets.env }}
           envFrom: [{{ range $i, $name := . }}{{ if $i }}, {{ end }}{secretRef: {name: {{ $name }}}}{{ end }}]
@@ -156,17 +155,8 @@ spec:
         - name: "secret-{{ $name }}"
           secret: {secretName: {{ $secret }}, defaultMode: 0400}
         {{- end }}
-        {{- range $name, $file := .Values.secrets.files }}
-        - name: "secret-{{ $name }}"
-          secret:
-            secretName: {{ required (printf "secrets.files.%s.name is required" $name) $file.name }}
-            defaultMode: 0400
-            {{- with $file.items }}
-            items:
-              {{- range $key, $path := . }}
-              - {key: {{ $key | quote }}, path: {{ $path | quote }}}
-              {{- end }}
-            {{- end }}
+        {{- with .Values.secrets.files }}
+        {{- include "goblins.secretVolumes" (dict "files" . "path" "secrets.files") | trim | nindent 8 }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

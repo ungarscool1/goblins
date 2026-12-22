@@ -1,0 +1,153 @@
+{{- with .Values.modelGateway }}
+{{- if .enabled }}
+{{- if not $.Values.workloads.networkPolicies }}
+{{- fail "modelGateway.enabled needs workloads.networkPolicies: only a policy keeps workloads from reaching anything else" }}
+{{- end }}
+{{- $own := .secrets.env }}
+{{- range concat (values .secrets.envKeys) (values .secrets.files) }}{{ $own = append $own .name }}{{ end }}
+{{- $shared := concat (list $.Values.existingSecret) $.Values.secrets.env (values $.Values.secretFiles) }}
+{{- range concat (values $.Values.secrets.envKeys) (values $.Values.secrets.files) }}{{ $shared = append $shared .name }}{{ end }}
+{{- range $own }}
+{{- if has . $shared }}
+{{- fail (printf "the Secret %s is in modelGateway.secrets and given to the control plane too, which must never have a provider key" .) }}
+{{- end }}
+{{- end }}
+# The gateway runs in the release namespace, where neither workloads nor the control plane's role
+# reach its Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: goblins-model-gateway
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "goblins.labels" $ | nindent 4 }}
+  {{- with .serviceAccount.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: goblins-model-gateway
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "goblins.labels" $ | nindent 4 }}
+data:
+  gateway.yaml: |
+    {{- tpl (required "modelGateway.config is required" .config) $ | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goblins-model-gateway
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "goblins.labels" $ | nindent 4 }}
+  {{- with .deploymentAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # Always one, and never two during an update: it counts what runs use in memory.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "goblins.modelGateway.selector" $ | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "goblins.modelGateway.selector" $ | nindent 8 }}
+      annotations:
+        checksum/config: {{ tpl .config $ | sha256sum }}
+        {{- with .podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: goblins-model-gateway
+      automountServiceAccountToken: {{ .serviceAccount.automountToken }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: "{{ $.Values.image.repository }}:{{ default $.Chart.AppVersion $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [model-gateway, --config, /etc/goblins-gateway/gateway.yaml, --listen, "0.0.0.0:8080", --canary-listen, "0.0.0.0:8081"]
+          {{- with .secrets.envKeys }}
+          env: {{- include "goblins.envKeys" (dict "keys" . "path" "modelGateway.secrets.envKeys") | trim | nindent 12 }}
+          {{- end }}
+          {{- with .secrets.env }}
+          envFrom: [{{ range $i, $name := . }}{{ if $i }}, {{ end }}{secretRef: {name: {{ $name }}}}{{ end }}]
+          {{- end }}
+          ports: [{name: gateway, containerPort: 8080}, {name: canary, containerPort: 8081}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: gateway}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: gateway}
+            periodSeconds: 20
+          securityContext: {{- include "goblins.restricted" $ | nindent 12 }}
+          resources: {{- toYaml .resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/goblins-gateway, readOnly: true}
+            - {name: run-token, mountPath: /run/secrets/run-token, readOnly: true}
+            {{- range $name, $file := .secrets.files }}
+            - {name: "secret-{{ $name }}", mountPath: "/run/secrets/{{ $name }}", readOnly: true}
+            {{- end }}
+            {{- with .extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: goblins-model-gateway}
+        - name: run-token
+          secret:
+            secretName: {{ required "modelGateway.runTokenKey.name is required" .runTokenKey.name }}
+            defaultMode: 0400
+            items: [{key: {{ .runTokenKey.key | quote }}, path: key}]
+        {{- with .secrets.files }}
+        {{- include "goblins.secretVolumes" (dict "files" . "path" "modelGateway.secrets.files") | trim | nindent 8 }}
+        {{- end }}
+        {{- with .extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+---
+# Without a cluster address, the name resolves to the pod itself, where the guard of each run can
+# try the canary port too.
+apiVersion: v1
+kind: Service
+metadata:
+  name: goblins-model-gateway
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "goblins.labels" $ | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "goblins.modelGateway.selector" $ | nindent 4 }}
+  ports: [{name: gateway, port: 8080, targetPort: gateway}]
+---
+# Who may connect to the gateway. Runs are let in on the canary port as well, so that only their own
+# policy keeps them from it: otherwise the guard would pass without that policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goblins-model-gateway
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "goblins.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "goblins.modelGateway.selector" $ | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ include "goblins.workloadNamespace" $ }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/managed-by: goblins, goblins.dev/network: model}}
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8081}]
+    - from:
+        - podSelector:
+            matchLabels: {{- include "goblins.selector" $ | nindent 14 }}
+      ports: [{protocol: TCP, port: 8080}]
+{{- end }}
+{{- end }}

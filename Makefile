@@ -52,3 +52,8 @@ docker-test:
 .PHONY: compose-smoke
 compose-smoke:
 	./test/compose/smoke.sh
+
+# Needs Docker, helm and kubectl. It makes its own clusters and removes them.
+.PHONY: k3s-test
+k3s-test:
+	./test/k3s/run.sh

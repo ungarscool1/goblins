@@ -37,6 +37,8 @@ type podSpec struct {
 	InitContainers     []containerSpec `json:"initContainers,omitempty"`
 	Containers         []containerSpec `json:"containers"`
 	HostAliases        []hostAlias     `json:"hostAliases,omitempty"`
+	DNSPolicy          string          `json:"dnsPolicy,omitempty"`
+	DNSConfig          *dnsConfig      `json:"dnsConfig,omitempty"`
 	Volumes            []volume        `json:"volumes,omitempty"`
 }
 
@@ -58,6 +60,10 @@ type hostAlias struct {
 	Hostnames []string `json:"hostnames"`
 }
 
+type dnsConfig struct {
+	Nameservers []string `json:"nameservers"`
+}
+
 type containerSpec struct {
 	Name string `json:"name"`
 	// RestartPolicy Always on an init container makes it a sidecar: it runs beside the main
@@ -72,6 +78,9 @@ type containerSpec struct {
 	Resources       *resources        `json:"resources,omitempty"`
 	VolumeMounts    []volumeMount     `json:"volumeMounts,omitempty"`
 	SecurityContext containerSecurity `json:"securityContext"`
+	// TerminationMessagePolicy FallbackToLogsOnError puts the end of a failed container's log in
+	// the pod's status.
+	TerminationMessagePolicy string `json:"terminationMessagePolicy,omitempty"`
 }
 
 type containerSecurity struct {
@@ -130,6 +139,8 @@ type podStatus struct {
 	Phase             string            `json:"phase,omitempty"`
 	Reason            string            `json:"reason,omitempty"`
 	ContainerStatuses []containerStatus `json:"containerStatuses,omitempty"`
+
+	InitContainerStatuses []containerStatus `json:"initContainerStatuses,omitempty"`
 }
 
 type containerStatus struct {
@@ -144,6 +155,7 @@ type containerStatus struct {
 		Terminated *struct {
 			ExitCode int    `json:"exitCode"`
 			Reason   string `json:"reason"`
+			Message  string `json:"message"`
 		} `json:"terminated,omitempty"`
 	} `json:"state"`
 }

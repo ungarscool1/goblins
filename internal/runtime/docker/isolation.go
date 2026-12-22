@@ -30,10 +30,13 @@ const (
 )
 
 type network struct {
+	ID       string            `json:"Id"`
 	Driver   string            `json:"Driver"`
 	Internal bool              `json:"Internal"`
 	IPv6     bool              `json:"EnableIPv6"`
 	Options  map[string]string `json:"Options"`
+	// Containers are the running ones, by ID.
+	Containers map[string]struct{} `json:"Containers"`
 }
 
 // hostReachable tells whether the host has an address on a bridge network, which makes whatever

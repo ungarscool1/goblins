@@ -366,6 +366,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) er
 	}
 
 	logBilling(log, sys.Agents)
+	logModelNetworks(ctx, sys.Runtimes, log)
 
 	srv := api.NewServer(log, Version, []api.Check{
 		{Name: "data_dir", Run: func(context.Context) error { return checkDataDir(cfg.Installation.DataDir) }},
@@ -545,6 +546,7 @@ func Doctor(ctx context.Context, sys *System, out func(format string, args ...an
 			}
 		}
 	}
+	problems = append(problems, doctorModelNetworks(ctx, sys.Runtimes, out)...)
 	for _, w := range sys.Warnings {
 		out("warning: %s\n", w)
 	}

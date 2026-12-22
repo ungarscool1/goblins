@@ -40,7 +40,8 @@ runtimes:
 | `gpu_resource`, `kvm_resource` | Extended resource names offered by device plugins, such as `devices.kubevirt.io/kvm`. Without them, GPU and KVM workloads are refused |
 | `split_streams` | Asks for stdout and stderr apart, which needs the `PodLogsQuerySplitStreams` feature. Without it, both get the merged log |
 | `pull_policy`, `tmp_size`, `uid` | Image pull policy, size of `/tmp`, user ID (never 0) |
-| `guard_image` | Image of the network guard of no-network pods, with `sh` and `nc` |
+| `guard_image` | Image of the network guard, with `sh`, `nc` and `date` |
+| `model_gateway`, `model_gateway_namespace`, `model_canary_port` | See [the model network](#the-model-network) |
 
 ### What every pod gets
 
@@ -79,6 +80,36 @@ the chart won't render the proxy without `workloads.networkPolicies`. An egress 
 exists and still lets workloads out directly, such as one made before the proxy was configured, is
 refused too: workloads don't start until it's replaced, by applying the chart or deleting it.
 
+### The model network
+
+A pod on the `model` network reaches the port of the [model gateway](model-gateway.md) and nothing
+else, DNS included. **No agent uses it yet**: it is for OpenCode
+([ADR 0010](adr/0010-opencode-credential-gateway.md)). `modelGateway.enabled` in the chart runs the
+gateway, creates the policy `goblins-workloads-model`, and sets these options:
+
+| Option | Meaning |
+| --- | --- |
+| `model_gateway` | The gateway, as `http://<service>.<namespace>.svc:8080`. Goblins resolves it for each run, as pods cannot. It has to resolve to an address pods reach, from where Goblins runs |
+| `model_gateway_namespace` | The namespace of the gateway's pod, which the policy names |
+| `model_canary_port` | The gateway's canary port, 8081 by default |
+
+A run starts only if all of this holds:
+
+1. **The policy is exactly the expected one.** Goblins reads it before every run, and refuses the run
+   if it is missing or differs in any way. It never creates or repairs it: apply the chart again.
+2. **The policy is in force.** The pod starts with a `network-guard` init container. It needs three
+   checks in a row where the gateway answers, its canary port does not, and the API server does not.
+   After 60 seconds without that it fails, and the main container never starts.
+
+The pod gets the gateway's address as a hosts entry, and `127.0.0.1` as its only DNS server.
+
+**You are responsible for the cluster's other policies.** Kubernetes adds policies up, so if another
+one also selects these pods, they may do what it allows. As a help, `goblins doctor` and the log name
+every other `NetworkPolicy` of the namespace that selects these pods and allows something. The run
+goes on, unless that policy also opens the API server or the canary port, which the guard notices.
+Goblins does not look at cluster-wide policies, or at those of Cilium or Calico: check them yourself,
+and preferably keep this namespace for Goblins only.
+
 ### Workspaces and restarts
 
 Durable volumes are PersistentVolumeClaims, created when first used, so a workspace survives a pod
@@ -107,13 +138,16 @@ It creates:
 - a **workloads namespace** labeled `pod-security.kubernetes.io/enforce: restricted`;
 - a **Role in that namespace only**, bound to the control plane: pods (create, get, list,
   watch, patch, delete), their logs, Secrets (create, patch, delete), claims (create, get, list,
-  delete) and reading network policies. No cluster-wide permission, no `exec`, no `attach`, nothing
-  in the control plane's own namespace;
+  delete) and reading network policies (`list` too with `modelGateway.enabled`). No cluster-wide
+  permission, no `exec`, no `attach`, nothing in the control plane's own namespace;
 - a **default-deny** network policy for the workloads namespace, and the two policies pods select;
 - a Service, an optional Ingress exposing `/webhooks/` only, and an optional metrics Service.
 
 `config` is your `goblins.yaml`, rendered with `tpl`. It never holds a secret: it refers to
 environment variables and files by `*_env` or `*_file`, and the next section fills those.
+
+With `modelGateway.enabled`, it also creates the [model gateway](model-gateway.md#on-kubernetes) in the
+release namespace, and [its network policy](#the-model-network).
 
 ## Secrets
 
@@ -422,7 +456,10 @@ against Docker. `test/helm` renders the chart and checks it asks for no cluster-
 stays restricted, that every example of [Secrets](#secrets) renders, and that workloads get nothing
 from them; it needs the `helm` binary. No test needs a cluster.
 
-With one, `go test -tags kubernetes ./test/integration` runs the runtime suite, confinement and
-services against it, given `GOBLINS_K8S_URL`, `GOBLINS_K8S_TOKEN_FILE`, `GOBLINS_K8S_CA_FILE` and
-`GOBLINS_K8S_NAMESPACE` for the chart's control plane service account. A throwaway k3s works:
-`docker run -d --privileged -p 127.0.0.1:16443:6443 rancher/k3s:v1.33.5-k3s1 server`.
+`make k3s-test` runs the integration tests on two throwaway k3s clusters in Docker, one of which
+ignores network policies, and removes them. It takes about four minutes. The tests of the model
+network change policies, so they only run there.
+
+With a cluster of your own, `go test -tags kubernetes ./test/integration` runs the runtime suite,
+confinement and services against it, given `GOBLINS_K8S_URL`, `GOBLINS_K8S_TOKEN_FILE`,
+`GOBLINS_K8S_CA_FILE` and `GOBLINS_K8S_NAMESPACE` for the chart's control plane service account.

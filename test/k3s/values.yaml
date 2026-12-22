@@ -1,0 +1,40 @@
+# The chart on a throwaway cluster, with fake providers around the real runtime.
+config: |
+  version: 1
+  installation: {name: k3s, data_dir: /var/lib/goblins}
+  trackers: {fake: {type: fake}}
+  scms: {fake: {type: fake}}
+  event_sources: {fake: {type: fake}}
+  agents: {fake: {type: fake}}
+  runtimes:
+    k8s:
+      type: kubernetes
+      options:
+        namespace: {{ include "goblins.workloadNamespace" . }}
+        service_account: {{ .Values.workloads.serviceAccount }}
+        network_policies: true
+        model_gateway: http://goblins-model-gateway.{{ .Release.Namespace }}.svc:8080
+        model_gateway_namespace: {{ .Release.Namespace }}
+  projects:
+    - id: demo
+      tracker: fake
+      scm: fake
+      event_sources: [fake]
+      repository: example/demo
+      base_branch: main
+      policy: {allow_unvalidated_draft_pr: true, allow_skipped_review: true, stop_at_report: true}
+      stages:
+        planner: {agent: fake, runtime: k8s}
+        implementer: {agent: fake, runtime: k8s}
+modelGateway:
+  enabled: true
+  config: |
+    run_token_key_file: /run/secrets/run-token/key
+    upstreams:
+      fake:
+        base_url: https://api.example.com/v1
+        api_key_file: /run/secrets/provider/key
+        models: [some-model]
+  runTokenKey: {name: goblins-run-token}
+  secrets:
+    files: {provider: {name: goblins-provider-key, items: {api-key: key}}}

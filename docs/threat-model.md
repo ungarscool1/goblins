@@ -9,7 +9,7 @@ it protects, how, and what it does not.
 | ------------------------ | ---------------------------------- | ---------------------------------- |
 | Agent subscription login | Agent config volume, or env token  | Use of your account and its usage  |
 | Model API key, only with `billing_mode: api_key` | Orchestrator; agent workloads as a secret variable | **Money, directly**: usable from anywhere until revoked, up to the limit set in the provider's console |
-| API keys of the [model gateway](model-gateway.md), if you run it | The gateway's process only | As above. No agent uses the gateway yet |
+| API keys of the [model gateway](model-gateway.md), if you run it | The gateway's process, and the files or Secret it is given | As above. No agent uses the gateway yet |
 | GitHub App private key   | Orchestrator only                  | Access to all installed repositories |
 | Installation tokens      | Orchestrator; prepare and publish workloads | One repository, about an hour |
 | Webhook secret           | Orchestrator                       | Forged events; still subject to permission checks |
@@ -47,6 +47,8 @@ GitHub, Anthropic or Docker being compromised.
 | A sandbox gets a secret or a login    | Trust is part of every workload: sandboxes with secrets or login volumes are refused by every runtime ([ADR 0008](adr/0008-runner-and-sandbox.md)) | Go code |
 | Agent sends the workspace anywhere    | With `egress_proxy`: an internal network, and tunnels to listed hosts only, checked after resolving | Docker or Kubernetes network, proxy |
 | Agent behind the proxy, or repository code in a check with services, reaches a service on the Docker host | Internal bridge networks leave the host without an address on them, over IPv4 and IPv6. Bridge networks on Docker Engine 28 or later only ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)) | Docker network |
+| A run on the `model` network reaches anything but the model gateway, DNS included | An isolated bridge on Docker Engine 28 or later, or an exact policy and a guard that waits for it. What cannot be verified is refused. No agent uses it yet ([ADR 0010](adr/0010-opencode-credential-gateway.md)) | Docker or Kubernetes network, Go code |
+| The orchestrator gets a provider key of the model gateway | The gateway has its own configuration and files. The chart keeps its Secrets in a namespace the orchestrator's role cannot read, and refuses to share them. On Docker, its access to the engine could still get at them (limitation 9 below) | Compose, chart, Kubernetes |
 | Hooks or filters planted in the workspace | Never run where a token is: publishing reads a bundle into a fresh repository, hooks are off everywhere | Workflow of workloads, Git |
 | Deploys onto a target another task uses | Exclusive leases in the database; a failed reset keeps the target reserved for a person | Go code, database |
 | A ticket or agent adds an environment step or target | Steps, targets and their credentials come from the operator's configuration only | Go code |
@@ -146,3 +148,10 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
     whether it reaches the host, on any engine. In each case it logs a warning rather than refusing, so
     as not to stop installations that work
     ([docker-runtime.md](docker-runtime.md#internal-networks-and-the-docker-host)).
+12. **On Kubernetes, another network policy can open the `model` network.** Policies add up. Goblins
+    makes sure that its own is exact and in force, and only warns about other `NetworkPolicy` objects
+    in the namespace. It does not look at cluster-wide policies, or at those of Cilium or Calico. The
+    operator is responsible for them ([kubernetes.md](kubernetes.md#the-model-network)).
+13. **On Docker, runs on the `model` network share it.** Two compromised runs could pass data to each
+    other, though neither has another way out
+    ([docker-runtime.md](docker-runtime.md#the-model-network)).

@@ -24,6 +24,8 @@ type Result struct {
 	Hang bool
 	// Waiting keeps the container from starting, with this reason, such as ImagePullBackOff.
 	Waiting string
+	// GuardFails fails the pod's network guard with this message, so its container never starts.
+	GuardFails string
 }
 
 // Object is a stored object, as JSON fields.
@@ -242,6 +244,13 @@ func (s *Server) run(name string, l *podLog, res Result) {
 	if res.Waiting != "" {
 		p["status"] = Object{"phase": "Pending", "containerStatuses": []any{Object{"name": "main",
 			"state": Object{"waiting": Object{"reason": res.Waiting}}}}}
+		s.mu.Unlock()
+		return
+	}
+	if res.GuardFails != "" {
+		p["status"] = Object{"phase": "Failed", "initContainerStatuses": []any{Object{
+			"name": "network-guard", "state": Object{"terminated": Object{"exitCode": 1,
+				"message": res.GuardFails}}}}}
 		s.mu.Unlock()
 		return
 	}
