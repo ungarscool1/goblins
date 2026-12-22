@@ -105,7 +105,11 @@ var forbiddenImports = map[string][]string{
 	"internal/pipeline":  {module + "/internal/providers", module + "/internal/storage", module + "/internal/api", module + "/internal/app"},
 	// Adapters cannot reach the state machine or storage, so they cannot drive
 	// workflow transitions directly.
-	"internal/providers": {module + "/internal/workflow", module + "/internal/storage", module + "/internal/scheduler", module + "/internal/pipeline", module + "/internal/app", module + "/internal/api"},
+	"internal/providers": {module + "/internal/workflow", module + "/internal/storage", module + "/internal/scheduler", module + "/internal/pipeline", module + "/internal/app", module + "/internal/api", module + "/internal/gateway"},
+	// Only the gateway's own command may load the provider keys it holds (ADR 0010).
+	"internal/app":     {module + "/internal/gateway"},
+	"internal/config":  {module + "/internal/gateway"},
+	"internal/runtime": {module + "/internal/gateway"},
 	// Providers in other repositories build against the SDK alone.
 	"sdk": {module + "/internal"},
 }

@@ -1,6 +1,7 @@
 # ADR 0010: OpenCode never holds the API key; a gateway does
 
-**Status:** accepted (#80). Not implemented yet.
+**Status:** accepted (#80). Steps 1 and 2 of the [implementation](#implementation-in-small-pull-requests)
+are done; nothing uses the gateway yet.
 
 **Context.** Goblins runs two agents, Claude Code and Codex, on subscription logins unless Claude
 Code is given an API key on purpose (ADR 0011). A third, OpenCode, is wanted for API-key
@@ -456,7 +457,7 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
 ## Implementation, in small pull requests
 
 1. Done in PR #89: `billing_mode` and the reviewer list rule.
-2. `goblins model-gateway`: tokens, injection, reservations, the canary port, and its tests.
+2. Done: `goblins model-gateway` ([model-gateway.md](../model-gateway.md)): tokens, injection, reservations, the canary port, and its tests.
 3. The `model` network policy on Docker and Kubernetes, without DNS, with the guard, the
    exact-match check, the warning about other policies, and Compose and Helm support. [PR
    #91](https://github.com/ungarscool1/goblins/pull/91), still open, isolates the bridges of
