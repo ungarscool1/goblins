@@ -132,6 +132,8 @@ func (r *ProcessRuntime) Create(_ context.Context, spec core.WorkloadSpec) (core
 		cmd.Env = append(cmd.Env, k+"="+v.Reveal())
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child forked while its group is killed can survive, and would keep the output open.
+	cmd.WaitDelay = time.Second
 	w := &procWorkload{cmd: cmd, done: make(chan struct{}), status: core.WorkloadStatus{Name: spec.Name, Phase: core.WorkloadRunning, Labels: maps.Clone(spec.Labels)}}
 	cmd.Stdout, cmd.Stderr = &w.stdout, &w.stderr
 	if err := cmd.Start(); err != nil {
