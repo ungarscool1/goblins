@@ -56,15 +56,6 @@ func parseUsage(data []byte) *usage {
 	return &u
 }
 
-// scrub removes the provider key from what the provider sent. A provider that repeats the key
-// it was given, in an error for example, must not hand it to the workload.
-func (u Upstream) scrub(b []byte) []byte {
-	if u.APIKey.Empty() {
-		return b
-	}
-	return bytes.ReplaceAll(b, []byte(u.APIKey.Reveal()), []byte("[REDACTED]"))
-}
-
 var errorCodeRE = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 
 // upstreamProblem turns a provider's error into one of ours. The status, the code and the
@@ -105,10 +96,6 @@ func (u Upstream) upstreamProblem(resp *http.Response, body []byte, now time.Tim
 		code = "upstream_error"
 	}
 	return refuse(status, code, truncate(message, 2000)), seen
-}
-
-func (u Upstream) holdsKey(s string) bool {
-	return !u.APIKey.Empty() && strings.Contains(s, u.APIKey.Reveal())
 }
 
 func truncate(s string, n int) string {

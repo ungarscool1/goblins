@@ -158,5 +158,14 @@ Errors have the shape of the OpenAI API, with one of these codes, or the provide
 The provider's own errors keep their status and text, without the key. For a 401 or 403 the text is
 replaced, since providers often show part of the key there.
 
+The key is also replaced by `[REDACTED]` in successful answers, in values and in member names, however
+JSON escapes it. This protects against a provider that repeats the key by accident, not against a
+hostile one. It misses a key that is cut into parts, split over several stream events, or encoded
+again, as in base64 or an escape inside the JSON text of tool call arguments.
+
+Each stream event must be one JSON value on one `data:` line, or `[DONE]`. Comments such as
+`: keep-alive` and the `event`, `id` and `retry` fields pass. Any other line, which could hide a key,
+ends the stream as cut off, and the run's reservation stays counted.
+
 Each request is logged with its run, upstream, model, status, duration and token counts. Headers,
 bodies, keys and tokens are never logged.

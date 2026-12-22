@@ -223,25 +223,39 @@ func TestTheKeyNeverComesBack(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		}
 	}
-	for name, h := range map[string]http.HandlerFunc{
+	cases := map[string]http.HandlerFunc{
 		"401": errorReply(401, `{"error":{"message":"bad key `+canaryKey+`","code":"`+
 			canaryKey+`"}}`),
 		"400":         errorReply(400, `{"error":{"message":"key `+canaryKey+` cannot do this"}}`),
-		"escaped":     errorReply(400, `{"error":{"message":"key \u0043anaryBillableKey"}}`),
+		"escaped":     errorReply(400, `{"error":{"message":"key \u0043anary\/BillableKey"}}`),
 		"plain text":  errorReply(500, "failed for "+canaryKey),
 		"answer":      answerWith(`{"choices":[],"debug":"` + canaryKey + `"}`),
 		"broken JSON": answerWith(`{"debug":"` + canaryKey),
-		"stream": func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "data: {\"k\":\""+canaryKey+"\"}\n\ndata: [DONE] \n\n")
-		},
+		"stream":      streamOf("data: {\"k\":\"" + canaryKey + "\"}\n\ndata: [DONE] \n\n"),
+		"other lines": streamOf(": " + canaryKey + "\nevent: " + canaryKey +
+			"\n\ndata: [DONE]\n\n"),
 		"cut": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-	} {
+	}
+	for style, key := range escapedKeys {
+		for place, body := range map[string]string{
+			"value":   `{"choices":[],"debug":["x ` + key + ` y"]}`,
+			"content": `{"choices":[{"message":{"content":"` + key + `"}}]}`,
+			"name":    `{"choices":[],"debug":{"` + key + `":1}}`,
+		} {
+			cases["answer, "+place+", "+style] = answerWith(body)
+			cases["stream, "+place+", "+style] = streamOf("data: " + body +
+				"\n\ndata: [DONE]\n\n")
+		}
+	}
+	for name, h := range cases {
 		r := newRig(t, upstreamAt(t, newProvider(t, h).URL), Options{})
 		tok := signed(t, signingKey, runClaims())
 		a := r.chat(tok, hello) // chat and the rig's cleanup look for the key
 		if a.body == "" && a.err == nil {
 			t.Errorf("%s: empty answer", name)
+		}
+		if strings.Contains(name, ", ") && !strings.Contains(a.body, redacted) {
+			t.Errorf("%s: %q %v", name, a.body, a.err)
 		}
 		r.report(tok)
 	}

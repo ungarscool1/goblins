@@ -22,8 +22,9 @@ import (
 )
 
 // canaryKey stands for the billable key. It has no shape a redactor could recognize, so only
-// the gateway's own care keeps it out of anything a workload or a log gets.
-const canaryKey = "CanaryBillableKey"
+// the gateway's own care keeps it out of anything a workload or a log gets. The slash is there
+// because JSON may escape it.
+const canaryKey = "Canary/BillableKey"
 
 var signingKey = core.NewSecret(strings.Repeat("s", 40))
 
@@ -208,10 +209,24 @@ func (r *rig) do(ctx context.Context, method, path, token, body string) answer {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	a := answer{status: resp.StatusCode, header: resp.Header, body: string(data), err: err}
-	if strings.Contains(fmt.Sprint(a.header)+a.body, canaryKey) {
+	if strings.Contains(fmt.Sprint(a.header)+a.body, canaryKey) || decodesToKey(a.body) {
 		r.t.Errorf("the workload got the key: %v %s", a.header, a.body)
 	}
 	return a
+}
+
+// decodesToKey looks for the key as a client finds it, in the strings of an answer or of the
+// events of a stream. It does not use the gateway's own way of reading JSON.
+func decodesToKey(body string) bool {
+	for _, text := range append(strings.Split(body, "\n"), body) {
+		var v any
+		text = strings.TrimPrefix(text, "data:")
+		if json.Unmarshal([]byte(text), &v, lenient) == nil &&
+			strings.Contains(fmt.Sprintf("%v", v), canaryKey) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *rig) chat(token, body string) answer {

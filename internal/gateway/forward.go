@@ -147,11 +147,15 @@ func (f *forwarder) whole(w http.ResponseWriter, from io.Reader) result {
 	case !jsontext.Value(body).IsValid():
 		return bad("answer is not JSON")
 	}
+	clean, ok := f.upstream.redact(body)
+	if !ok {
+		return bad("answer holds the key")
+	}
 	res := result{usage: parseUsage(body)}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(f.o.WriteTimeout))
-	if _, err := w.Write(f.upstream.scrub(body)); err != nil {
+	if _, err := w.Write(clean); err != nil {
 		res.reason = "client gone"
 	}
 	return res
@@ -180,7 +184,12 @@ func (f *forwarder) stream(w http.ResponseWriter, from io.Reader, alive func()) 
 		if u := parseUsage(data); u != nil {
 			last = u
 		}
-		if send(conn, w, f.upstream.scrub(line), f.o.WriteTimeout) != nil {
+		clean, ok := f.upstream.redactLine(line)
+		if !ok && err == nil {
+			return result{reason: "stream has a line that cannot be checked", broken: true}
+		}
+		// A line that was cut short may be refused too. Then only its end is reported.
+		if send(conn, w, clean, f.o.WriteTimeout) != nil {
 			return result{reason: "client gone", broken: true}
 		}
 		if errors.Is(err, io.EOF) {
@@ -190,6 +199,34 @@ func (f *forwarder) stream(w http.ResponseWriter, from io.Reader, alive func()) 
 			return result{reason: "stream cut", broken: true}
 		}
 	}
+}
+
+// redactLine removes the key from one line of a stream. It reports false for a line it cannot
+// check: an event may spread JSON over several lines, or over carriage returns, but providers of
+// Chat Completions send one JSON value on one line.
+func (u Upstream) redactLine(line []byte) ([]byte, bool) {
+	if bytes.IndexByte(bytes.TrimRight(line, "\r\n"), '\r') >= 0 {
+		return nil, false
+	}
+	field, data, _ := bytes.Cut(line, []byte(":"))
+	switch string(bytes.TrimRight(field, "\r\n")) {
+	case "", "event", "id", "retry": // An empty field is a blank line or a comment.
+		return u.scrub(line), true
+	case "data":
+	default:
+		return nil, false
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return line, true
+	}
+	if !jsontext.Value(data).IsValid(lenient) {
+		return nil, false
+	}
+	clean, ok := u.redact(data)
+	if !ok {
+		return nil, false
+	}
+	return append(line[:len(line)-len(data)], clean...), true
 }
 
 // send writes a line, and lets the client have each event as soon as it is whole.

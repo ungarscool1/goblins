@@ -71,14 +71,14 @@ func TestConfigThatIsRefused(t *testing.T) {
 		"plain HTTP":      {up(`base_url: "http://a.test", models: [m]`), "allow_private"},
 		"other scheme":    {up(`base_url: "ftp://a.test", models: [m]`), "https"},
 		"private address": {up(`base_url: "https://10.0.0.1", models: [m]`), "allow_private"},
-		"password in url": {up(`base_url: "https://u:` + canaryKey + `@a.test", models: [m]`),
+		"password in url": {up(`base_url: "https://u:BillableKey@a.test", models: [m]`),
 			"credentials"},
 		"query": {up(`base_url: "https://a.test?k=` + canaryKey + `", models: [m]`), "query"},
 	} {
 		_, err := load(t, tt.yaml)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v", name, err)
-		} else if strings.Contains(err.Error(), canaryKey) {
+		} else if strings.Contains(err.Error(), "BillableKey") {
 			t.Errorf("%s: the error repeats the key: %v", name, err)
 		}
 	}
