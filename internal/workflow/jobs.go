@@ -126,6 +126,8 @@ type ReviewPayload struct {
 type ReviewResult struct {
 	Result core.ReviewResult `json:"result"`
 	SHA    string            `json:"sha,omitempty"`
+	// Security is set when the project has a security review.
+	Security *core.SecurityRecord `json:"security,omitempty"`
 }
 
 // ReconcileResult is what an SCM says about a pull request right now, whatever event led to

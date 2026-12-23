@@ -330,6 +330,8 @@ type Review struct {
 	Own       bool `json:"own,omitempty"`
 	// Permission is the author's access, filled in by the orchestrator, never by a provider.
 	Permission Permission `json:"permission,omitempty"`
+	// At is when it was submitted, or zero if the SCM does not say.
+	At time.Time `json:"at,omitzero"`
 }
 
 // BranchProtection is what an SCM enforces on a branch.

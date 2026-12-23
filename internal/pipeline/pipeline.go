@@ -69,6 +69,7 @@ type Project struct {
 	Review        core.ReviewProvider
 	// ReviewFallbacks are tried in order when the reviewer before them is unavailable.
 	ReviewFallbacks []core.ReviewProvider
+	Security        *Security // nil without a security review
 	Notification    core.NotificationProvider
 	GitImage        string
 	Identity        workspace.Identity

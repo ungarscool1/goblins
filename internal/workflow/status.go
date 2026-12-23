@@ -106,6 +106,9 @@ func RenderStatus(t *core.Task, p Policy) string {
 		fmt.Fprintf(&b, "- Automated review of `%s`%s: %s\n", r.SHA, by(r.Provider),
 			reviewLine(*r))
 	}
+	if s := t.Security; s != nil {
+		fmt.Fprintf(&b, "- %s\n", RenderSecurity(*s))
+	}
 	if n := t.Loops["review_fix"]; n > 0 {
 		fmt.Fprintf(&b, "- Corrections after review: %d of %d\n", n, p.MaxReviewFixLoops)
 	}

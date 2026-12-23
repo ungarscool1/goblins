@@ -333,7 +333,7 @@ func TestPullRequestFactsFromTheSCM(t *testing.T) {
 	if v := reviews[0]; v.Verdict != core.VerdictChangesRequested || v.CommitSHA != "bbb" || v.Own || v.Author.Type != core.ActorHuman {
 		t.Fatalf("review = %+v", v)
 	}
-	if !reviews[1].Dismissed || !reviews[2].Own {
+	if reviews[0].At.IsZero() || !reviews[1].Dismissed || !reviews[2].Own {
 		t.Fatalf("reviews = %+v", reviews)
 	}
 

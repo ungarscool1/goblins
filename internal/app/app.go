@@ -227,6 +227,9 @@ func Build(cfg config.Config, store core.StateStore, log *slog.Logger,
 				&pipeline.AgentReviewer{Name: fmt.Sprintf("%s-%s-%d", pc.ID, s.Agent, i),
 					Stage: st})
 		}
+		if pr.Security, err = securityFor(b, cfg, pc); err != nil {
+			return nil, err
+		}
 		if err := pr.CheckReviewers(); err != nil {
 			return nil, err
 		}
@@ -329,7 +332,7 @@ func preflight(pc config.Project, pr *pipeline.Project) []string {
 	if pr.Validation == nil {
 		out = append(out, fmt.Sprintf("project %s: no validation is configured, so pull requests will be opened untested", pc.ID))
 	}
-	return out
+	return append(out, securityWarnings(pc)...)
 }
 
 type authorizer struct{ projects map[string]*pipeline.Project }
@@ -544,6 +547,9 @@ func Doctor(ctx context.Context, sys *System, out func(format string, args ...an
 					out("reviewer %s\n", authLine(a.Stage.Agent.Info(), st))
 				}
 			}
+		}
+		if err := doctorSecurity(ctx, pr, out); err != nil {
+			problems = append(problems, err)
 		}
 	}
 	problems = append(problems, doctorModelNetworks(ctx, sys.Runtimes, out)...)

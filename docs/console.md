@@ -40,7 +40,8 @@ takes webhooks. In mock mode, set `GOBLINS_CONSOLE_LISTEN` and
   requests awaiting review), those Goblins is working on, and the last 50 finished.
 - **A task** shows its state and why, the agents configured for its project, the approved design and
   its pull request, test results, rounds used, the current design with links to earlier revisions,
-  the conversation, its jobs and its history.
+  the conversation, its jobs and its history. With a [security review](security-review.md), it also shows
+  how that ended, why, and its findings.
 - **Transcript** shows what agents and checks printed, for the task or one job, each entry with the
   stage and attempt it came from, the commit it worked on and the agent session. It was redacted
   before it was stored.

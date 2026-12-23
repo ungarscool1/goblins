@@ -103,6 +103,14 @@ another App, so this does nothing until an operator sets `verified`. Only a revi
 the exact commit counts, and one that does not arrive in time means unavailable, not approved.
 The request is made once per commit. This path has been tested against a fake GitHub only.
 
+### Codex Security and Daybreak
+
+Both are apart from a standard review, and Goblins uses neither. This login is no sign of having them.
+A person's Daybreak approval excludes API keys and wants their physical security key each session, so
+nothing unattended may use it. The `codex-security` provider says so where a project asks for a
+[security review](security-review.md), and [ADR 0015](adr/0015-security-review-provider.md) has the
+sources. Reviews that you start by hand on GitHub are not affected.
+
 ## Tests
 
 `internal/providers/codex/testdata/codex` is a fake executable with the same subcommands and

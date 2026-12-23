@@ -216,7 +216,8 @@ func (s *Server) routePulls(w http.ResponseWriter, r *http.Request, repo string,
 					state = "COMMENTED"
 				}
 				out = append(out, map[string]any{"id": i + 1, "body": rev["body"], "user": author,
-					"state": state, "commit_id": rev["commit_id"]})
+					"state": state, "commit_id": rev["commit_id"],
+					"submitted_at": rev["submitted_at"]})
 			}
 			writeJSON(w, 200, out)
 		case len(seg) == 5 && seg[2] == "comments" && seg[4] == "replies" && r.Method == http.MethodPost:

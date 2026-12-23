@@ -58,6 +58,9 @@ func (m *machine) reviewLimitKey() string {
 
 func (m *machine) onReviewDone(o *core.JobOutcome) {
 	res, ok := decode[ReviewResult](o)
+	if ok && m.recordSecurity(res.Security) {
+		return
+	}
 	if !ok || res.Result.Verdict == "" {
 		m.block("the review returned no verdict")
 		return

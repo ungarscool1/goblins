@@ -6,6 +6,7 @@ import (
 	"github.com/ungarscool1/goblins/internal/providers"
 	"github.com/ungarscool1/goblins/internal/providers/claude"
 	"github.com/ungarscool1/goblins/internal/providers/codex"
+	"github.com/ungarscool1/goblins/internal/providers/codexsecurity"
 	"github.com/ungarscool1/goblins/internal/providers/command"
 	"github.com/ungarscool1/goblins/internal/providers/environment"
 	"github.com/ungarscool1/goblins/internal/providers/external"
@@ -26,6 +27,7 @@ func Registry(world *fake.World) *providers.Registry {
 	gh.Register(r)
 	claude.Register(r)
 	codex.Register(r)
+	codexsecurity.Register(r)
 	jira.Register(r)
 	docker.Register(r)
 	kubernetes.Register(r)

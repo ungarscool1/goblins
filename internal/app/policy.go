@@ -56,6 +56,7 @@ func policyFor(pc config.Project) workflow.Policy {
 	p.StopAtReport = c.StopAtReport
 	p.TrustedReviewBots = c.TrustedReviewBots
 	p.Merge = mergePolicy(c.Merge)
+	p.Merge.Security = securityPolicy(pc.Security)
 	p.Approval = workflow.ApprovalProfile{
 		Unattended: c.Approval.Profile == config.ApprovalUnattended,
 		Label:      c.Approval.Label, AllowedPaths: c.Approval.AllowedPaths,
