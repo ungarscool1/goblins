@@ -135,7 +135,8 @@ func planAreas(output string) []string {
 	var raw struct {
 		Design designDoc `json:"design"`
 	}
-	if err := json.Unmarshal([]byte(block), &raw); err != nil {
+	// A decoder stops at the end of the value, before the fence that closes the block.
+	if err := json.NewDecoder(strings.NewReader(block)).Decode(&raw); err != nil {
 		return nil
 	}
 	return raw.Design.areas()
