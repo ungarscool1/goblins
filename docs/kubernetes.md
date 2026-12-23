@@ -101,7 +101,9 @@ A run starts only if all of this holds:
    checks in a row where the gateway answers, its canary port does not, and the API server does not.
    After 60 seconds without that it fails, and the main container never starts.
 
-The pod gets the gateway's address as a hosts entry, and `127.0.0.1` as its only DNS server.
+The pod gets the gateway's address as a hosts entry, and `127.0.0.1` as its only DNS server. If the
+gateway's pod is replaced, runs in progress lose it. They cannot reach another pod that takes its
+address, as the policy selects the gateway by its labels.
 
 **You are responsible for the cluster's other policies.** Kubernetes adds policies up, so if another
 one also selects these pods, they may do what it allows. As a help, `goblins doctor` and the log name

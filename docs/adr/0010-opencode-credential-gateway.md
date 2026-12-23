@@ -1,6 +1,6 @@
 # ADR 0010: OpenCode never holds the API key; a gateway does
 
-**Status:** accepted (#80). Steps 1 to 3 of the [implementation](#implementation-in-small-pull-requests)
+**Status:** accepted (#80). Steps 1 to 4 of the [implementation](#implementation-in-small-pull-requests)
 are done; no agent uses the gateway yet.
 
 **Context.** Goblins runs two agents, Claude Code and Codex, on subscription logins unless Claude
@@ -466,7 +466,13 @@ All use the pinned OpenCode, a fake model and canary values, with no key and no 
    check, the warning about other policies, and Compose and Helm support. [PR
    #91](https://github.com/ungarscool1/goblins/pull/91) isolated the bridges of the other internal
    networks. There, an older engine only gets a warning. Here it is refused.
-4. The OpenCode image and ACP driver, tested against a fake ACP server.
+4. Done: the [OpenCode image and ACP driver](../opencode.md), tested against a fake ACP server. The
+   real OpenCode also ran in the image on Docker, through the real gateway to a fake provider. It
+   showed what this design had not foreseen: a built-in plugin gives whoever may edit a sixth tool,
+   `opencode_worktree_remove`, so the managed file removes that plugin; a 401 arrives over ACP without
+   its cause, so the driver asks the gateway whose refusal it was; and one fixed file cannot differ by
+   role, so it allows `edit` and layer 3 denies it to planners and reviewers. On Docker, the gateway
+   got a fixed address that no run can be given.
 5. The adversarial suite against the pinned OpenCode, in CI, with a k3s job for the policy window.
    It adds this design's limits to `docs/threat-model.md`.
 6. The `opencode` adapter, registered only here, with the contract tests.
@@ -582,4 +588,4 @@ same day. npm's `opencode-ai` package is still version 1, whose configuration di
 - How OpenCode behaves when a session database is reopened by a newer version.
 - That providers fetch remote URLs found in messages: the gateway's check for them is a
   precaution.
-- OpenCode on amd64: only the arm64 build was run.
+- OpenCode on amd64, beyond the test of step 4 in CI: all of the above ran on arm64.

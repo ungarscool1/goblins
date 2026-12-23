@@ -6,8 +6,8 @@ request, replaces the token with the key, and forwards to one fixed provider.
 [ADR 0010](adr/0010-opencode-credential-gateway.md) explains why.
 
 > **No agent uses the gateway yet.** It is part of OpenCode support (#80). You can run it, with the
-> network that makes it the only thing a run reaches, but there is nothing to connect to it. It has
-> only been tested against a fake provider.
+> network that makes it the only thing a run reaches, and build the [image](opencode.md) that will
+> use it, but Goblins cannot start that image yet. It has only been tested against a fake provider.
 
 > **Set a spending cap at your provider.** It is the only financial guarantee. The gateway's own
 > limit, `max_run_tokens`, is best effort: see [Limits](#limits).
@@ -49,6 +49,10 @@ readable by user 65532 only, as in the [quickstart](quickstart.md). Then add `CO
 to `.env`, set `model_gateway` and `model_network` in `goblins.yaml`
 ([docker-runtime.md](docker-runtime.md#the-model-network)), and run `docker compose up -d`.
 `goblins doctor` says `model network ready`.
+
+The gateway has a fixed address, `10.213.80.2`, so that no run is left talking to another container
+after a restart. Set `GOBLINS_MODEL_PREFIX` if those addresses are taken, and read
+[what to do](docker-runtime.md#the-gateways-address) if you started the gateway before it had one.
 
 ### On Kubernetes
 

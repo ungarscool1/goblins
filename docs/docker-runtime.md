@@ -164,6 +164,7 @@ verify**, and there is no setting to accept it:
 | No network of that name | Start the gateway. Goblins does not create the network, as the gateway has to be on it. |
 | A network that is not an internal bridge with gateway mode `isolated`, for both IPv4 and IPv6 | Remove it and let Compose create it again. |
 | No container with the gateway's name on it, or several | Start the gateway, once. |
+| A network that could give the gateway's address to a run | See [below](#the-gateways-address). |
 | `model_network` is also `network` or `egress_network` | Give it a name of its own. |
 | A container that is on another network too | Remove it, if it is left from an earlier attempt. |
 
@@ -172,6 +173,43 @@ verify**, and there is no setting to accept it:
 Two limits remain. Runs share this network, so two compromised runs could talk to each other. And
 Docker does not filter ports, so a run also reaches the gateway's canary port, which serves nothing.
 Attach nothing else to this network: runs could reach it.
+
+#### The gateway's address
+
+A run gets the gateway's address once, when it starts. If the gateway then stopped and another
+container took its address, the run would send its prompts to that container and believe its answers.
+So the gateway needs a fixed address, outside the range the engine gives out by itself. Compose sets
+all three from one prefix, `GOBLINS_MODEL_PREFIX`, which is `10.213.80` by default:
+
+| | Default |
+| --- | --- |
+| Subnet | `10.213.80.0/24` |
+| Given to runs | `10.213.80.128/25` |
+| Gateway | `10.213.80.2` |
+
+Set another prefix in `.env` if Docker says that the pool overlaps with another network, if your own
+network uses these addresses, or for a second installation on the same host.
+
+Goblins refuses runs, rather than warn, when the network has no such range or the gateway's address is
+in it. On your own network, use `--subnet` and `--ip-range` with `docker network create`, and `--ip`
+for the gateway. Goblins cannot stop someone from giving another container that address by hand.
+
+**If you already have a `model` network**, it has no range. Wait until no run uses it, then run
+`docker compose up -d`: Compose replaces the network and the gateway. If it says that the network has
+active endpoints, a run is still attached. Once it has ended, do this, with your own name for the
+network:
+
+```bash
+docker compose rm -sf model-gateway
+```
+
+```bash
+docker network rm goblins-personal-model
+```
+
+```bash
+docker compose up -d
+```
 
 ## Known limitations
 
