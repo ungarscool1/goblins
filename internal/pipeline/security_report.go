@@ -61,7 +61,8 @@ func parseSecurityReport(data []byte, sha string) (securityReport, error) {
 	for i, r := range raw.Findings {
 		f, err := parseSecurityFinding(r)
 		if err != nil {
-			out.refused = append(out.refused, fmt.Sprintf("finding %d cannot be used: %v", i+1, err))
+			why := fmt.Sprintf("finding %d cannot be used: %v", i+1, err)
+			out.refused = append(out.refused, why)
 			continue
 		}
 		out.findings = append(out.findings, f)
@@ -124,8 +125,8 @@ func repoFile(p string) bool {
 // mention, nothing that looks like a credential, and no more than about max bytes.
 func plainText(s string, max int) string {
 	s = strings.Join(strings.Fields(printable(s, max)), " ")
-	return strings.NewReplacer("<", "‹", ">", "›", "@", "@\u200b", "[", "(", "]", ")", "`", "'").
-		Replace(s)
+	return strings.NewReplacer("<", "‹", ">", "›", "[", "(", "]", ")", "`", "'",
+		"@", "@\u200b").Replace(s)
 }
 
 // codeText is for text shown in a code block, which it cannot end.

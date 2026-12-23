@@ -91,8 +91,9 @@ func boundaryReasons(t core.Task, names []string, sha string) []string {
 		return []string{"no boundary check is configured, which a sensitive security finding needs"}
 	}
 	var why []string
+	validated := t.ValidatedSHA == sha && t.ValidatedReport != nil
 	for _, name := range names {
-		if t.ValidatedSHA != sha || t.ValidatedReport == nil || !checkPassed(*t.ValidatedReport, name) {
+		if !validated || !checkPassed(*t.ValidatedReport, name) {
 			why = append(why, "boundary check "+name+" has not passed on this commit")
 		}
 	}

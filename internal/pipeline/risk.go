@@ -89,15 +89,18 @@ func (r RiskRule) matches(files []string, diff string) bool {
 	if slices.ContainsFunc(files, func(f string) bool { return workflow.MatchesAny(f, r.Paths) }) {
 		return true
 	}
-	return slices.ContainsFunc(r.Lines, func(re *regexp.Regexp) bool { return re.MatchString(diff) })
+	return slices.ContainsFunc(r.Lines, func(l *regexp.Regexp) bool { return l.MatchString(diff) })
 }
+
+// opaqueLines stand for content that a diff does not show.
+var opaqueLines = []string{"Binary files ", "GIT binary patch", "+Subproject commit "}
 
 // touchedFiles lists the files a diff names, under their old and new names, and says whether
 // everything in it could be read. A line of code that looks like a header only adds a file.
 func touchedFiles(diff string) (files []string, readable bool) {
 	readable = true
 	for l := range strings.SplitSeq(diff, "\n") {
-		for _, opaque := range []string{"Binary files ", "GIT binary patch", "+Subproject commit "} {
+		for _, opaque := range opaqueLines {
 			readable = readable && !strings.HasPrefix(l, opaque)
 		}
 		if f := fileIn(l); f != "" {

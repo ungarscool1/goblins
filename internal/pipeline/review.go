@@ -191,36 +191,14 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 		return workflow.ReviewResult{Result: core.ReviewResult{Verdict: core.VerdictSkipped,
 			Summary: "no independent reviewer is configured"}}, nil
 	}
-	if jc.Task.PullRequest == nil {
-		return nil, core.Errorf(core.KindInvalid, "pipeline.review",
-			"the task has no pull request to review")
+	req, err := p.reviewRequest(ctx, jc, pr, payload.SHA)
+	if err != nil {
+		return nil, err
 	}
-	sha := payload.SHA
-	if sha == "" {
-		sha = jc.Task.HeadSHA
+	if err := p.readChange(ctx, jc, pr, reviewers, &req); err != nil {
+		return nil, err
 	}
-	if sha == "" {
-		sha = jc.Task.PullRequest.HeadSHA
-	}
-	design := ""
-	if a := jc.Task.Approval; a != nil {
-		if d, err := p.approvedDesign(ctx, jc.Task, a.Revision); err == nil {
-			design = d.Body
-		}
-	}
-	req := core.ReviewRequest{Repo: pr.Repo, PullRequest: *jc.Task.PullRequest, HeadSHA: sha,
-		Design: design, Labels: p.labels(jc)}
-	advise := len(pr.advisers()) > 0
-	needed := (pr.Security != nil && pr.Security.Required) || slices.ContainsFunc(reviewers, wantsWorkspace)
-	if advise || needed || pr.Security != nil {
-		if err := p.reviewCheckout(ctx, jc, pr, sha, &req); err != nil {
-			if needed {
-				return nil, err
-			}
-			jc.Log("system", "no checkout to read the change from: "+core.UserMessage(err))
-			advise = false
-		}
-	}
+	sha := req.HeadSHA
 	security, err := p.securityReview(ctx, jc, pr, req)
 	if err != nil {
 		return nil, err
@@ -232,7 +210,7 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 	// Advice comes first: it is cached by commit, while a review that is lost to a retry is paid
 	// for again.
 	var advice core.ReviewResult
-	if advise {
+	if req.WorkDir != "" {
 		advice = p.advice(ctx, jc, pr, req)
 	}
 	if err := ctx.Err(); err != nil {
@@ -256,6 +234,40 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 	}
 	all.Findings = append(slices.Clip(all.Findings), securityFindings(security)...)
 	return workflow.ReviewResult{SHA: sha, Result: all, Security: security}, nil
+}
+
+// reviewRequest says what to review: the commit asked for, or the task's.
+func (p *Pipeline) reviewRequest(ctx context.Context, jc scheduler.JobContext, pr *Project,
+	sha string) (core.ReviewRequest, error) {
+	if jc.Task.PullRequest == nil {
+		return core.ReviewRequest{}, core.Errorf(core.KindInvalid, "pipeline.review",
+			"the task has no pull request to review")
+	}
+	req := core.ReviewRequest{Repo: pr.Repo, PullRequest: *jc.Task.PullRequest,
+		HeadSHA: cmp.Or(sha, jc.Task.HeadSHA, jc.Task.PullRequest.HeadSHA), Labels: p.labels(jc)}
+	if a := jc.Task.Approval; a != nil {
+		if d, err := p.approvedDesign(ctx, jc.Task, a.Revision); err == nil {
+			req.Design = d.Body
+		}
+	}
+	return req, nil
+}
+
+// readChange adds the checkout and the diff to a request, if anything wants them. Failing to is
+// only an error for what cannot be left out.
+func (p *Pipeline) readChange(ctx context.Context, jc scheduler.JobContext, pr *Project,
+	reviewers []core.ReviewProvider, req *core.ReviewRequest) error {
+	needed := slices.ContainsFunc(reviewers, wantsWorkspace) ||
+		(pr.Security != nil && pr.Security.Required)
+	if !needed && pr.Security == nil && len(pr.advisers()) == 0 {
+		return nil
+	}
+	err := p.reviewCheckout(ctx, jc, pr, req.HeadSHA, req)
+	if err != nil && !needed {
+		jc.Log("system", "no checkout to read the change from: "+core.UserMessage(err))
+		return nil
+	}
+	return err
 }
 
 func lastAttempt(jc scheduler.JobContext) bool {

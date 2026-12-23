@@ -24,8 +24,8 @@ func Register(r *providers.Registry) {
 	r.Register(providers.KindReview, typeName, func(name string, _ providers.Deps,
 		opts providers.Options) (any, error) {
 		if len(opts) > 0 {
-			return nil, core.Errorf(core.KindInvalid, "codexsecurity.config", "%s takes no options: "+
-				"it runs nothing, so a key, a login or an image would have no effect", typeName)
+			return nil, core.Errorf(core.KindInvalid, "codexsecurity.config", "it takes no "+
+				"options: it runs nothing, so a key, a login or an image would have no effect")
 		}
 		return New(name), nil
 	})
