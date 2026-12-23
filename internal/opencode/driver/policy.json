@@ -1,0 +1,29 @@
+{
+  "policies": [
+    {"action": "provider.use", "resource": "*", "effect": "deny"},
+    {"action": "provider.use", "resource": "goblins", "effect": "allow"},
+    {"action": "integration.use", "resource": "*", "effect": "deny"},
+    {"action": "integration.use", "resource": "goblins", "effect": "allow"},
+    {"action": "integration.connect", "resource": "*", "effect": "deny"},
+    {"action": "mcp.use", "resource": "*", "effect": "deny"},
+    {"action": "skill.use", "resource": "*", "effect": "deny"},
+    {"action": "plugin.use", "resource": "*", "effect": "deny"},
+    {"action": "websearch.use", "resource": "*", "effect": "deny"},
+    {"action": "experimental.server.pair", "resource": "*", "effect": "deny"},
+    {"action": "tool.use", "resource": "*", "effect": "deny"},
+    {"action": "tool.use", "resource": "read:*", "effect": "allow"},
+    {"action": "tool.use", "resource": "glob:*", "effect": "allow"},
+    {"action": "tool.use", "resource": "grep:*", "effect": "allow"},
+    {"action": "tool.use", "resource": "edit:*", "effect": "allow"},
+    {"action": "tool.use", "resource": "edit:.git", "effect": "deny"},
+    {"action": "tool.use", "resource": "edit:.git/*", "effect": "deny"},
+    {"action": "tool.use", "resource": "edit:*/.git", "effect": "deny"},
+    {"action": "tool.use", "resource": "edit:*/.git/*", "effect": "deny"},
+    {"action": "tool.use", "resource": "external_directory:*", "effect": "deny"}
+  ],
+  "plugins": ["-opencode.tools"],
+  "share": "disabled",
+  "update": "disable",
+  "snapshots": false,
+  "formatter": false
+}

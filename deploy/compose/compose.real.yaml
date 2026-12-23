@@ -110,7 +110,12 @@ services:
     restart: unless-stopped
     volumes:
       - ./gateway:/etc/goblins-gateway:ro
-    networks: [default, model]
+    networks:
+      default:
+      model:
+        # Outside the range given to runs. A run keeps the address it started with, so another
+        # container must never get this one while the gateway is stopped.
+        ipv4_address: ${GOBLINS_MODEL_PREFIX:-10.213.80}.2
 
   # Worker images, built with: docker compose --profile images build
   image-agent:
@@ -122,6 +127,15 @@ services:
     profiles: [codex]
     image: goblins-agent-codex:${GOBLINS_VERSION:-dev}
     build: ../images/agent-codex
+    command: ["true"]
+  # No agent uses this one yet. See docs/opencode.md.
+  image-agent-opencode:
+    profiles: [images]
+    image: goblins-agent-opencode:${GOBLINS_VERSION:-dev}
+    build:
+      # The driver in it is part of this repository.
+      context: ../..
+      dockerfile: deploy/images/agent-opencode/Dockerfile
     command: ["true"]
   image-git:
     profiles: [images]
@@ -149,6 +163,12 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
       com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config:
+        # One setting for the subnet, the range of runs and the gateway's address, so that they
+        # always fit together. Change it if the subnet is taken on this host.
+        - subnet: ${GOBLINS_MODEL_PREFIX:-10.213.80}.0/24
+          ip_range: ${GOBLINS_MODEL_PREFIX:-10.213.80}.128/25
 
 volumes:
   agent-config:

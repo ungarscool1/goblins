@@ -123,6 +123,7 @@ or if an adapter imports the workflow engine or storage.
 | [GitHub](docs/github.md)                  | App registration and permissions       |
 | [Claude](docs/claude.md)                  | Login, restrictions, durability        |
 | [Model gateway](docs/model-gateway.md)    | Holding API keys away from agents; not used yet |
+| [OpenCode](docs/opencode.md)              | The OpenCode image and its driver; not used yet |
 | [PR Lens](docs/pr-lens.md)                | Optional static analysis in reviews    |
 | [Docker runtime](docs/docker-runtime.md)  | Worker confinement and workspaces      |
 | [Decisions](docs/adr)                     | Architecture decision records          |

@@ -25,10 +25,13 @@ func modelNetwork(t *testing.T, stamp string, options ...string) (*docker.Runtim
 		_ = exec.Command("docker", "rm", "-f", gateway).Run()
 		_ = exec.Command("docker", "network", "rm", network).Run()
 	})
-	dockerCLI(t, append(append([]string{"network", "create"}, options...), network)...)
+	prefix := addressPrefix()
+	dockerCLI(t, append(append([]string{"network", "create", "--subnet", prefix + ".0/24",
+		"--ip-range", prefix + ".128/25"}, options...), network)...)
 	dockerCLI(t, "run", "-d", "--name", gateway, testImage,
 		"nc", "-lk", "-p", "8080", "-e", "echo", "THE-GATEWAY")
-	dockerCLI(t, "network", "connect", "--alias", "model-gateway", network, gateway)
+	dockerCLI(t, "network", "connect", "--ip", prefix+".2", "--alias", "model-gateway",
+		network, gateway)
 	r, err := docker.New("docker", docker.Options{Host: engineHost(), PullMissing: true,
 		ModelGateway: "http://model-gateway:8080", ModelNetwork: network})
 	if err != nil {

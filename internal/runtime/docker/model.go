@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
@@ -86,7 +87,35 @@ func (r *Runtime) modelRoute(ctx context.Context) (*modelRoute, error) {
 	if err != nil {
 		return nil, err
 	}
+	if n.handsOut(addr) {
+		return nil, core.Errorf(core.KindInvalid, op, "the engine could give the model gateway's "+
+			"address, %s, to another container while the gateway is stopped, and runs would then "+
+			"talk to that one. Give network %s an address range, and the gateway a fixed address "+
+			"outside it: see docs/docker-runtime.md", addr, name)
+	}
 	return &modelRoute{network: n.ID, address: addr}, nil
+}
+
+// handsOut tells whether the engine may give an address to any container on the network, which
+// is so for the whole subnet unless it has a range for that. When in doubt, it may.
+func (n network) handsOut(address string) bool {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return true
+	}
+	reserved := false
+	for _, s := range n.IPAM.Config {
+		all, err := netip.ParsePrefix(s.All)
+		if err != nil || !all.Contains(addr) {
+			continue
+		}
+		dynamic, err := netip.ParsePrefix(s.Dynamic)
+		if err != nil || dynamic.Contains(addr) {
+			return true
+		}
+		reserved = true
+	}
+	return !reserved
 }
 
 type endpoint struct {

@@ -49,6 +49,14 @@ helm-test:
 docker-test:
 	go test -tags docker -count=1 ./test/integration/... ./test/e2e/...
 
+# The pinned OpenCode in its image, with the real model gateway and a fake provider. Building the
+# image downloads about 130 MB.
+.PHONY: opencode-test
+opencode-test:
+	docker build -q -t goblins-agent-opencode:test -f deploy/images/agent-opencode/Dockerfile .
+	GOBLINS_TEST_OPENCODE_IMAGE=goblins-agent-opencode:test \
+	  go test -tags docker -count=1 -v -run '^TestOpenCode$$' ./test/integration/
+
 .PHONY: compose-smoke
 compose-smoke:
 	./test/compose/smoke.sh
