@@ -45,6 +45,13 @@ func (s *Security) Audit(_ context.Context, req core.SecurityRequest) (core.Secu
 	error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, e := range s.Allowed {
+		usable := e.State == core.EntitlementAvailable && e.Unattended
+		if e.Capability == req.Capability && !usable {
+			return core.SecurityReport{}, core.Errorf(core.KindUnsupported, "fake.audit", "%s",
+				e.Reason)
+		}
+	}
 	s.Audits = append(s.Audits, req)
 	if s.Report != nil {
 		return s.Report(req)

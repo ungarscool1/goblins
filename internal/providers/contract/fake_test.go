@@ -159,6 +159,12 @@ func TestSmallContracts(t *testing.T) {
 		t.Fatalf("notifications = %d, want 1 after retry", got)
 	}
 	contract.Validation(t, &fake.Validation{Name: "v"}, fake.NewRuntime("r"))
+	contract.Security(t, &fake.Security{Name: "s", Allowed: []core.Entitlement{
+		{Capability: core.SecurityStandardReview, State: core.EntitlementAvailable,
+			Unattended: true},
+		{Capability: core.SecurityService, State: core.EntitlementUnknown, Reason: "who knows"},
+		{Capability: core.SecurityTrustedAccess, State: core.EntitlementAvailable,
+			Reason: "it wants someone there"}}})
 	contract.Review(t, &fake.Review{Name: "x", Result: core.ReviewResult{Verdict: core.VerdictSkipped, Summary: "no reviewer"}})
 }
 

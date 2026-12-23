@@ -425,7 +425,13 @@ func TestAFullTaskPageRenders(t *testing.T) {
 		PullRequest: &core.PullRequest{Number: "7", URL: "https://example.test/pr/7",
 			Draft: true},
 		ValidatedReport: &core.ValidationReport{Status: core.ValidationPassed, Summary: "unit ok"},
-		CurrentJob:      &core.JobDraft{Kind: workflow.JobImplement}},
+		Security: &core.SecurityRecord{SHA: "deadbeef", Status: core.SecurityBlocked,
+			Provider: "audit", Capability: core.SecurityService, Reason: "not in this plan",
+			Areas: []string{"network", "cryptography"}, Unreadable: 4, SensitiveSHA: "cafe",
+			Findings: []core.SecurityFinding{{Title: "Weak <b>key</b>", Severity: core.ReviewHigh,
+				Path: "k.go", Line: 5, Impact: "it can be guessed", Evidence: "bits := 8",
+				Test: "refuse short keys"}}},
+		CurrentJob: &core.JobDraft{Kind: workflow.JobImplement}},
 		&core.Design{Revision: 3, Hash: "abcdef0123", Body: "third"})
 	cookie := w.login(opToken)
 	resp := w.get("/tasks/t-full", cookie)
@@ -436,7 +442,11 @@ func TestAFullTaskPageRenders(t *testing.T) {
 	for _, want := range []string{"paused by ops", "/tasks/t-full/designs/1",
 		"/tasks/t-full/designs/2",
 		"https://example.test/pr/7", "(draft)", "unit ok", "review_fix: 2", "revision 3 by alice",
-		"Resume, running the interrupted step again", "implement"} {
+		"Resume, running the interrupted step again", "implement",
+		"blocked at <code>deadbeef</code>, audit (security-service). not in this plan",
+		"High-risk areas: network, cryptography", "could not be used: 4", "raised on <code>cafe",
+		"Weak &lt;b&gt;key", "<code>k.go:5</code>", "it can be guessed", "bits := 8",
+		"refuse short keys"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("%q is missing", want)
 		}
