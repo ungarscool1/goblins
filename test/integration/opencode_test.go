@@ -33,7 +33,7 @@ type opencodeRig struct {
 	runs                            int
 }
 
-// startOpenCode needs the image in GOBLINS_TEST_OPENCODE_IMAGE, as building it downloads 90 MB.
+// startOpenCode needs the image in GOBLINS_TEST_OPENCODE_IMAGE, as building it downloads 130 MB.
 func startOpenCode(t *testing.T) *opencodeRig {
 	t.Helper()
 	image := os.Getenv("GOBLINS_TEST_OPENCODE_IMAGE")

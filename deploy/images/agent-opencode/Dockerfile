@@ -13,7 +13,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
   go build -trimpath -ldflags "-s -w" -o /out/goblins-opencode ./cmd/goblins-opencode
 
-FROM debian:13-slim AS opencode
+FROM --platform=$BUILDPLATFORM debian:13-slim AS opencode
 ARG TARGETARCH
 ARG OPENCODE_VERSION=2.6.6
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl

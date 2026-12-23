@@ -27,7 +27,7 @@ const (
 	agent    = "goblins"
 
 	// tokenVariable passes the run token to OpenCode, whose settings refer to it by name.
-	tokenVariable = "GOBLINS_RUN_TOKEN"
+	tokenVariable = "GOBLINS_RUN_TOKEN" //nolint:gosec // The name, not the token.
 )
 
 func checkPolicy(path string) error {

@@ -68,7 +68,7 @@ func (c Config) check() error {
 }
 
 // Run runs one session and prints its events to out. The last one is a result, or the error that
-// Run also returns.
+// Run also returns. Neither holds the run token.
 func Run(ctx context.Context, c Config, out io.Writer) error {
 	p := &printer{out: out, token: c.Token}
 	ctx, cancel := context.WithTimeoutCause(ctx, c.Timeout, core.Errorf(core.KindTimeout, op,
@@ -79,7 +79,7 @@ func Run(ctx context.Context, c Config, out io.Writer) error {
 		if errors.Is(err, context.Canceled) {
 			err = core.Errorf(core.KindCancelled, op, "the run was cancelled")
 		}
-		return errors.Join(err, p.fail(err))
+		return p.fail(err)
 	}
 	return p.print(opencode.Event{Type: opencode.EventResult, Text: text})
 }
@@ -87,7 +87,7 @@ func Run(ctx context.Context, c Config, out io.Writer) error {
 // Refuse prints why a run cannot even be described, and returns the same.
 func Refuse(out io.Writer, err error) error {
 	err = core.Errorf(core.KindInvalid, op, "%v", err)
-	return errors.Join(err, (&printer{out: out}).fail(err))
+	return (&printer{out: out}).fail(err)
 }
 
 func (c Config) run(ctx context.Context, p *printer) (string, error) {
@@ -179,6 +179,7 @@ func (e notAllowed) Error() string { return e.err.Error() }
 
 func (e notAllowed) Unwrap() error { return e.err }
 
+// fail prints err and returns what it printed, without what only err's text may hold.
 func (p *printer) fail(err error) error {
 	e := opencode.Event{Type: opencode.EventError, Kind: core.KindInternal, Message: err.Error()}
 	var known *core.Error
@@ -196,7 +197,12 @@ func (p *printer) fail(err error) error {
 	if errors.As(err, &refused) {
 		e.Action = refused.action
 	}
-	return p.print(e)
+	e.Message = clean(e.Message, p.token, maxMessage)
+	safe := core.Errorf(e.Kind, op, "%s", e.Message)
+	if known != nil {
+		safe.RetryAt = known.RetryAt
+	}
+	return errors.Join(safe, p.print(e))
 }
 
 // userPrompt keeps a prompt from being taken as one of OpenCode's commands, such as /compact.

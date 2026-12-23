@@ -128,6 +128,15 @@ services:
     image: goblins-agent-codex:${GOBLINS_VERSION:-dev}
     build: ../images/agent-codex
     command: ["true"]
+  # No agent uses this one yet. See docs/opencode.md.
+  image-agent-opencode:
+    profiles: [images]
+    image: goblins-agent-opencode:${GOBLINS_VERSION:-dev}
+    build:
+      # The driver in it is part of this repository.
+      context: ../..
+      dockerfile: deploy/images/agent-opencode/Dockerfile
+    command: ["true"]
   image-git:
     profiles: [images]
     image: goblins-git:${GOBLINS_VERSION:-dev}

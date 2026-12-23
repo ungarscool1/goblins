@@ -55,18 +55,18 @@ func (s *session) converse(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.prompt, err = s.conn.request(ctx, "session/prompt", object{"sessionId": s.id,
+	id, err := s.conn.request(ctx, "session/prompt", object{"sessionId": s.id,
 		"prompt": []object{{"type": "text", "text": userPrompt(s.Prompt)}}})
 	if err != nil {
 		return "", err
 	}
+	s.prompt = id
 	var end struct {
 		StopReason string `json:"stopReason"`
 	}
-	if err = s.await(ctx, s.prompt, &end); err != nil {
+	if err = s.await(ctx, id, &end); err != nil {
 		return "", s.diagnose(ctx, err)
 	}
-	s.prompt = ""
 	if err = s.endMessage(); err != nil {
 		return "", err
 	}
@@ -170,7 +170,7 @@ type callError struct {
 	failure
 }
 
-func (e *callError) Error() string { return "OpenCode refused: " + e.rpcError.Message }
+func (e *callError) Error() string { return "OpenCode refused: " + e.Message }
 
 // await handles what OpenCode sends until it answers the request.
 func (s *session) await(ctx context.Context, id string, into any) error {
@@ -188,6 +188,7 @@ func (s *session) await(ctx context.Context, id string, into any) error {
 		if string(m.ID) != id {
 			return core.Errorf(core.KindInternal, op, "OpenCode answered a request nobody made")
 		}
+		s.prompt = ""
 		if m.Error != nil {
 			failed := &callError{rpcError: *m.Error}
 			// The details are optional, and without them it is an unknown failure.

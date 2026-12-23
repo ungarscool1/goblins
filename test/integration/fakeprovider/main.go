@@ -40,8 +40,9 @@ type chat struct {
 }
 
 func main() {
-	// main has nothing to clean up, and the container ends with it.
-	if err := http.ListenAndServe(":9000", http.HandlerFunc(serve)); err != nil {
+	srv := &http.Server{Addr: ":9000", Handler: http.HandlerFunc(serve),
+		ReadHeaderTimeout: 10 * time.Second}
+	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
