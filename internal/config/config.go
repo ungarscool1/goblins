@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	gopath "path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -33,25 +32,27 @@ const CurrentVersion = 1
 // Config is the root configuration of one installation. An installation owns
 // its credentials and data; separate installations share neither.
 type Config struct {
-	Version       int          `yaml:"version"`
-	Installation  Installation `yaml:"installation"`
-	Server        Server       `yaml:"server"`
-	Log           Log          `yaml:"log"`
-	Tracing       Tracing      `yaml:"tracing,omitempty"`
-	Storage       Storage      `yaml:"storage"`
-	Scheduler     Scheduler    `yaml:"scheduler,omitempty"`
-	Trackers      ProviderSet  `yaml:"trackers,omitempty"`
-	SCMs          ProviderSet  `yaml:"scms,omitempty"`
-	EventSources  ProviderSet  `yaml:"event_sources,omitempty"`
-	Agents        ProviderSet  `yaml:"agents,omitempty"`
-	Runtimes      ProviderSet  `yaml:"runtimes,omitempty"`
-	Reviews       ProviderSet  `yaml:"reviews,omitempty"`
-	Validations   ProviderSet  `yaml:"validations,omitempty"`
-	Notifications ProviderSet  `yaml:"notifications,omitempty"`
-	Environments  ProviderSet  `yaml:"environments,omitempty"`
-	Knowledge     ProviderSet  `yaml:"knowledge,omitempty"`
-	Projects      []Project    `yaml:"projects,omitempty"`
-	Console       Console      `yaml:"console,omitempty"`
+	Version       int                 `yaml:"version"`
+	Installation  Installation        `yaml:"installation"`
+	Server        Server              `yaml:"server"`
+	Log           Log                 `yaml:"log"`
+	Tracing       Tracing             `yaml:"tracing,omitempty"`
+	Storage       Storage             `yaml:"storage"`
+	Scheduler     Scheduler           `yaml:"scheduler,omitempty"`
+	Trackers      ProviderSet         `yaml:"trackers,omitempty"`
+	SCMs          ProviderSet         `yaml:"scms,omitempty"`
+	EventSources  ProviderSet         `yaml:"event_sources,omitempty"`
+	Agents        ProviderSet         `yaml:"agents,omitempty"`
+	Runtimes      ProviderSet         `yaml:"runtimes,omitempty"`
+	Reviews       ProviderSet         `yaml:"reviews,omitempty"`
+	Validations   ProviderSet         `yaml:"validations,omitempty"`
+	Notifications ProviderSet         `yaml:"notifications,omitempty"`
+	Environments  ProviderSet         `yaml:"environments,omitempty"`
+	Knowledge     ProviderSet         `yaml:"knowledge,omitempty"`
+	Projects      []Project           `yaml:"projects,omitempty"`
+	Profiles      map[string]Profile  `yaml:"profiles,omitempty"`
+	Templates     map[string]Template `yaml:"templates,omitempty"`
+	Console       Console             `yaml:"console,omitempty"`
 }
 
 // Installation identifies this deployment.
@@ -123,6 +124,8 @@ type Project struct {
 	Memory           Memory          `yaml:"memory,omitempty"`
 	Stages           Stages          `yaml:"stages"`
 	Policy           Policy          `yaml:"policy,omitempty"`
+	Profile          string          `yaml:"profile,omitempty"`
+	Workflow         Workflow        `yaml:"workflow,omitempty"`
 	Workspace        WorkspaceConfig `yaml:"workspace,omitempty"`
 	// Communication lays out designs for people. It never changes what is approved.
 	Communication Communication `yaml:"communication,omitempty"`
@@ -239,7 +242,7 @@ func Parse(data []byte) (Config, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return Config{}, core.Errorf(core.KindInvalid, "config.parse", "configuration must be a single YAML document")
 	}
-	return cfg, nil
+	return cfg, cfg.applyProfiles(data)
 }
 
 // Load reads path, applies environment overrides from env and validates the
@@ -368,6 +371,7 @@ func (c *Config) Validate(known TypeChecker) error {
 		}
 	}
 
+	c.validateTemplates(add)
 	seen := map[string]bool{}
 	for i, p := range c.Projects {
 		path := fmt.Sprintf("projects[%d]", i)
@@ -440,6 +444,7 @@ func (c *Config) Validate(known TypeChecker) error {
 		}
 		p.Policy.Approval.validate(path, p.Policy.IntakeLabel, add)
 		p.Communication.validate(path, add)
+		c.validateWorkflow(path, p, add)
 		p.Policy.PullRequestCommands.validate(path, p, add)
 		if s := p.Policy.CommitStyle; s != "" && s != "conventional" && s != "plain" {
 			add("%s.policy.commit_style: must be conventional or plain", path)
@@ -588,10 +593,4 @@ func redactValue(v any) any {
 		return observability.RedactText(tv)
 	}
 	return v
-}
-
-// plainRepoPath accepts a path that stays in the repository and needs no shell or git quoting.
-func plainRepoPath(p string) bool {
-	return p != "." && p != ".." && !strings.HasPrefix(p, "../") && !strings.HasPrefix(p, "/") &&
-		!strings.HasPrefix(p, "-") && gopath.Clean(p) == p && !strings.ContainsAny(p, "\n:")
 }

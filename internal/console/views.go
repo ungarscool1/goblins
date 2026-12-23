@@ -107,6 +107,7 @@ func (c *console) detail(ctx context.Context, id string) (Detail, error) {
 		return Detail{}, err
 	}
 	d := Detail{Task: t, Agents: c.o.Agents(t.Project), Actions: actionsIn(t)}
+	d.Task.HeldBy = nil // they can be tasks of a project this operator may not see
 	if d.Transitions, err = c.o.Store.ListTransitions(ctx, id); err != nil {
 		return Detail{}, err
 	}
@@ -243,6 +244,8 @@ func actionsIn(t core.Task) []string {
 		return []string{actAnswer, actPause, actCancel}
 	case s == core.StateBlocked || s == core.StateQuotaPaused:
 		return []string{actResume, actCancel}
+	case s == core.StateWaitingForTask && len(t.HeldBy) > 0: // an operator may allow the overlap
+		return []string{actResume, actPause, actCancel}
 	}
 	return []string{actPause, actCancel}
 }

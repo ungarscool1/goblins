@@ -92,6 +92,8 @@ type Project struct {
 	TrustedReviewBots []string
 	// Commands says what people may ask for on pull requests somebody else wrote.
 	Commands workflow.PullRequestCommands
+	// Templates are the known workflow templates by name.
+	Templates map[string]core.Template
 }
 
 // Pipeline resolves projects and exposes the handlers.
@@ -326,6 +328,10 @@ func (p *Pipeline) plan(ctx context.Context, jc scheduler.JobContext) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	tpl, err := taskTemplate(pr, jc.Task)
+	if err != nil {
+		return nil, err
+	}
 	ref := issueRef(jc.Task)
 	issue, err := acceptedIssue(ctx, jc, pr)
 	if err != nil {
@@ -340,8 +346,8 @@ func (p *Pipeline) plan(ctx context.Context, jc scheduler.JobContext) (any, erro
 		return nil, err
 	}
 	res, err := p.runAgent(ctx, jc, pr.Planner, core.RolePlanner, core.AgentRequest{
-		SystemPrompt: plannerSystem,
-		Prompt:       PlannerPrompt(issue, comments, withheld, payload.Trigger),
+		SystemPrompt: planningSystem(tpl),
+		Prompt:       PlannerPrompt(issue, comments, withheld, payload.Trigger) + guidance(tpl),
 		Policy:       core.ToolPolicy{Web: pr.WebResearch},
 		Workspace:    core.Mount{Volume: volume, Target: workspace.Mount, ReadOnly: true},
 		WorkDir:      workspace.RepoDir,
@@ -349,7 +355,7 @@ func (p *Pipeline) plan(ctx context.Context, jc scheduler.JobContext) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	questions, design, perr := ParsePlan(res.Output)
+	plan, perr := parsePlanResult(tpl, res.Output)
 	if perr != nil {
 		jc.Log("system", "planner output rejected: "+perr.Error())
 		if jc.Job.Attempt < 2 {
@@ -357,7 +363,8 @@ func (p *Pipeline) plan(ctx context.Context, jc scheduler.JobContext) (any, erro
 		}
 		return nil, core.Errorf(core.KindInvalid, "pipeline.plan", "the planner repeatedly returned an unusable result")
 	}
-	return workflow.PlanResult{SessionID: res.SessionID, Questions: questions, Design: design}, nil
+	plan.SessionID = res.SessionID
+	return plan, nil
 }
 
 // approvedDesign rechecks the approval right where it matters, independently of the state
@@ -386,6 +393,10 @@ func (p *Pipeline) implement(ctx context.Context, jc scheduler.JobContext) (any,
 	if err != nil {
 		return nil, err
 	}
+	tpl, err := writingTemplate(pr, jc.Task)
+	if err != nil {
+		return nil, err
+	}
 	design, err := p.approvedDesign(ctx, jc.Task, payload.Revision)
 	if err != nil {
 		return nil, err
@@ -406,7 +417,7 @@ func (p *Pipeline) implement(ctx context.Context, jc scheduler.JobContext) (any,
 	res, err := p.runAgent(ctx, jc, pr.Implementer, core.RoleImplementer, core.AgentRequest{
 		SystemPrompt: implementerSystem,
 		Prompt: ImplementerPrompt(issue, design, payload.Feedback, payload.ReviewFeedback) +
-			commitRequest(pr),
+			guidance(tpl) + commitRequest(pr),
 		Policy:    core.ToolPolicy{WriteFiles: true},
 		Workspace: core.Mount{Volume: volume, Target: workspace.Mount},
 		WorkDir:   workspace.RepoDir,
