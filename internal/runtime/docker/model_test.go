@@ -12,7 +12,11 @@ import (
 )
 
 const isolatedNet = `{"Id":"net1","Driver":"bridge","Internal":true,"Options":{"` + gatewayMode4 +
-	`":"isolated","` + gatewayMode6 + `":"isolated"},"Containers":{"gw":{},"other":{},"gone":{}}}`
+	`":"isolated","` + gatewayMode6 + `":"isolated"},"IPAM":{"Config":[` + ipv6Subnet +
+	`,{"Subnet":"172.30.0.0/24","IPRange":"172.30.0.128/25"}]},` +
+	`"Containers":{"gw":{},"other":{},"gone":{}}}`
+
+const ipv6Subnet = `{"Subnet":"fd00:30::/64"}`
 
 // modelEngine is an engine with a model network. Empty fields are what a working one has.
 type modelEngine struct {
@@ -110,6 +114,15 @@ func TestUnverifiedModelNetworksAreRefused(t *testing.T) {
 		"IPv4 not isolated":   {modelEngine{network: replace(gatewayMode4, "x")}, core.KindInvalid},
 		"IPv6 not isolated":   {modelEngine{network: replace(gatewayMode6, "x")}, core.KindInvalid},
 		"no gateway":          {modelEngine{gateway: none}, core.KindTransient},
+		"no address range": {modelEngine{network: replace(`,"IPRange":"172.30.0.128/25"`, "")},
+			core.KindInvalid},
+		"gateway in the range": {modelEngine{network: replace(".128/25", ".0/25")}, core.KindInvalid},
+		"unreadable range":     {modelEngine{network: replace(".128/25", "")}, core.KindInvalid},
+		"no subnet told":       {modelEngine{network: replace("IPAM", "x")}, core.KindInvalid},
+		"gateway on no subnet": {modelEngine{network: replace("172.30.0.0/24", "10.9.0.0/24")}, core.KindInvalid},
+		"gateway over IPv6 only": {modelEngine{gateway: `{"NetworkSettings":{"Networks":{"models":{
+			"NetworkID":"net1","GlobalIPv6Address":"fd00:30::2","DNSNames":["model-gateway"]}}}}`},
+			core.KindInvalid},
 		"also on another network": {modelEngine{workload: `{"State":{"Status":"created"},
 			"HostConfig":{"NetworkMode":"net1"},"NetworkSettings":{"Networks":{"models":{},"bridge":{}}}}`},
 			core.KindForbidden},

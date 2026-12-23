@@ -35,8 +35,17 @@ type network struct {
 	Internal bool              `json:"Internal"`
 	IPv6     bool              `json:"EnableIPv6"`
 	Options  map[string]string `json:"Options"`
+	IPAM     struct {
+		Config []subnet `json:"Config"`
+	} `json:"IPAM"`
 	// Containers are the running ones, by ID.
 	Containers map[string]struct{} `json:"Containers"`
+}
+
+// subnet is a range of addresses, and the part of it given to containers that ask for none.
+type subnet struct {
+	All     string `json:"Subnet"`
+	Dynamic string `json:"IPRange"`
 }
 
 // hostReachable tells whether the host has an address on a bridge network, which makes whatever
