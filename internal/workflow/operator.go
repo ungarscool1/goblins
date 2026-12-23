@@ -23,7 +23,7 @@ func OperatorComment(task core.Task, login, body string, now time.Time) core.Eve
 }
 
 func (m *machine) onOperatorCommand(line string, c *core.Comment) {
-	words := strings.Fields(line) // the command, and the commit for deploy
+	words := strings.Fields(line)
 	cmd, arg := words[0], strings.Join(words[1:], " ")
 	if m.f.ActorPermission < m.p.MinApprovePermission {
 		m.reject(c, fmt.Sprintf("@%s, `/goblins %s` needs %s access.", c.Author.Login, cmd, m.p.MinApprovePermission))
@@ -32,6 +32,8 @@ func (m *machine) onOperatorCommand(line string, c *core.Comment) {
 	switch cmd {
 	case "deploy":
 		m.onDeployApproval(arg, c)
+	case "depends-on":
+		m.onDependsOn(words[1:], c)
 	case "cancel":
 		m.cancelTask("cancelled by " + c.Author.Login)
 		m.progress("cancelled by @" + c.Author.Login + ".")
@@ -43,6 +45,10 @@ func (m *machine) onOperatorCommand(line string, c *core.Comment) {
 		m.cancel = slices.Clone(mainKinds)
 		m.interrupt(core.StateBlocked, "paused by "+c.Author.Login, time.Time{})
 	case "resume":
+		if m.t.State == core.StateWaitingForTask {
+			m.resumeWaiting(c)
+			return
+		}
 		if m.t.State != core.StateBlocked && m.t.State != core.StateQuotaPaused {
 			m.ignore("not paused")
 			return

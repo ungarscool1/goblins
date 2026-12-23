@@ -29,9 +29,14 @@ var transitions = map[core.State][]core.State{
 	core.StateAwaitingReview: {core.StateReviewing, core.StateImplementing, core.StateCompleted},
 }
 
-// Any active state may also become blocked, failed, cancelled or quota-paused,
-// and leave a pause for the state it came from.
-var interruptStates = []core.State{core.StateBlocked, core.StateFailed, core.StateCancelled, core.StateQuotaPaused}
+// Any active state may also become one of these, and leave a pause for the state it came from.
+var interruptStates = []core.State{core.StateBlocked, core.StateFailed, core.StateCancelled,
+	core.StateQuotaPaused, core.StateWaitingForTask}
+
+// paused reports whether a task keeps its place, and goes back to it on resuming.
+func paused(s core.State) bool {
+	return s == core.StateBlocked || s == core.StateQuotaPaused || s == core.StateWaitingForTask
+}
 
 // Terminal reports whether no further transition can happen from s.
 func Terminal(s core.State) bool {
@@ -42,12 +47,13 @@ func Terminal(s core.State) bool {
 // the task's recorded state to return to.
 func CheckTransition(from, to, resume core.State) bool {
 	if Terminal(from) {
-		return from == to || (from == core.StateFailed && (to == resume || to == core.StateInvestigating))
+		return from == to || (from == core.StateFailed && (to == resume ||
+			to == core.StateInvestigating || to == core.StateWaitingForTask || to == core.StateBlocked))
 	}
 	if from == to || slices.Contains(transitions[from], to) {
 		return true
 	}
-	if from == core.StateBlocked || from == core.StateQuotaPaused {
+	if paused(from) {
 		return to == resume || slices.Contains(interruptStates, to)
 	}
 	return slices.Contains(interruptStates, to)
@@ -58,6 +64,14 @@ func CheckTransition(from, to, resume core.State) bool {
 type Facts struct {
 	ActorPermission core.Permission
 	Now             time.Time
+	// Others is the state of every task this one depends on or was asked to.
+	Others map[string]core.State
+	// Named are the tickets a depends-on command names, in its order.
+	Named []NamedTask
+	// Overlaps are other tasks changing this one's areas, and HoldsClaim says that this one
+	// already does.
+	Overlaps   []Overlap
+	HoldsClaim bool
 }
 
 // Decision is the result of Decide.
@@ -69,6 +83,7 @@ type Decision struct {
 	Design      *core.Design
 	Jobs        []core.JobDraft
 	CancelKinds []core.JobKind
+	Claim       *core.ClaimRequest
 	Ignored     string // why the event had no effect, for logs
 }
 
@@ -124,7 +139,7 @@ func decideNew(ev core.Event, f Facts, p Policy) Decision {
 		t := cloneTask(core.Task{
 			ID: TaskID(ev.Project, ev.Subject), Project: ev.Project, Kind: core.TaskIssue, Subject: ev.Subject,
 			State: core.StateDiscovered, Title: ev.Issue.Title, AcceptedBody: ev.Issue.Body, RequirementsHash: ev.Issue.RequirementsHash(), CreatedAt: f.Now,
-			Unattended: unattendedBy(ev, f, p),
+			Unattended: unattendedBy(ev, f, p), Template: p.templateFor(ev),
 		})
 		m := &machine{t: t, from: core.StateDiscovered, ev: ev, f: f, p: p}
 		m.enqueuePlan("new issue")
@@ -148,6 +163,7 @@ type machine struct {
 	design  *core.Design
 	jobs    []core.JobDraft
 	cancel  []core.JobKind
+	claim   *core.ClaimRequest
 	changed bool
 	ignored string
 }
@@ -158,7 +174,8 @@ func (m *machine) decision() Decision {
 		return Decision{Ignored: m.ignored}
 	}
 	t := m.t
-	return Decision{Task: &t, From: m.from, Reason: m.reason, Design: m.design, Jobs: m.jobs, CancelKinds: m.cancel}
+	return Decision{Task: &t, From: m.from, Reason: m.reason, Design: m.design, Jobs: m.jobs,
+		CancelKinds: m.cancel, Claim: m.claim}
 }
 
 func (m *machine) ignore(why string) { m.ignored = why }
@@ -200,12 +217,12 @@ func (m *machine) notify(sev core.Severity, title, body string) {
 	m.changed = true
 }
 
-// interrupt leaves the current state for blocked or quota-paused, remembering how
-// to come back.
+// interrupt leaves the current state for a pause, remembering how to come back.
 func (m *machine) interrupt(to core.State, reason string, until time.Time) {
-	if m.t.State != core.StateBlocked && m.t.State != core.StateQuotaPaused {
+	if !paused(m.t.State) {
 		m.t.ResumeState = m.t.State
 	}
+	m.t.DependencyFailed = false
 	m.t.Reason = reason
 	m.t.PausedUntil = until
 	m.moveTo(to, reason)
@@ -240,7 +257,8 @@ const maxManualInput = 100
 // comment, which rules out quoted replies and prose that merely mentions them.
 var (
 	approveArgs = regexp.MustCompile(`^(\d+)(?:\s+([0-9a-f]{8,64}))?$`)
-	opCommand   = regexp.MustCompile(`^/goblins\s+(pause|resume|cancel|deploy\s+[0-9a-f]{7,40})$`)
+	opCommand   = regexp.MustCompile(`^/goblins\s+(pause|resume|cancel|` +
+		`deploy\s+[0-9a-f]{7,40}|depends-on(?:\s+\S+)*)$`)
 )
 
 func firstLine(s string) string {
@@ -360,6 +378,8 @@ func (m *machine) onComment() {
 		m.reason = "input arrived during investigation"
 	case core.StateAwaitingReview:
 		m.onPullRequestEvent()
+	case core.StateWaitingForTask:
+		m.onInputWhileWaiting(c)
 	default:
 		m.ignore("input is not requested in this state")
 	}
@@ -494,7 +514,7 @@ func (m *machine) onJobFinished() {
 	}
 	// A job can finish before the pause that tried to cancel it commits. Resuming runs
 	// it again under a fresh key, so dropping this outcome loses no work for good.
-	if m.t.State == core.StateBlocked || m.t.State == core.StateQuotaPaused {
+	if paused(m.t.State) {
 		m.ignore("outcome arrived while paused")
 		return
 	}
@@ -530,7 +550,7 @@ func (m *machine) onSideJob(o *core.JobOutcome) {
 		done(m, o)
 		return
 	}
-	if m.deployAsked(o) {
+	if m.deployAsked(o) || m.reportPosted(o) {
 		return
 	}
 	if o.OK && o.Kind == JobComment && o.Key == m.t.DesignCommentKey {
@@ -588,8 +608,10 @@ func decode[T any](o *core.JobOutcome) (T, bool) {
 
 func (m *machine) onPlanDone(o *core.JobOutcome) {
 	res, ok := decode[PlanResult](o)
-	if !ok || (len(res.Questions) == 0) == (res.Design == "") {
-		m.block("the planner returned a result that is neither questions nor a design")
+	if !ok {
+		res = PlanResult{}
+	}
+	if !m.planUsable(res) {
 		return
 	}
 	if res.SessionID != "" {
@@ -607,6 +629,11 @@ func (m *machine) onPlanDone(o *core.JobOutcome) {
 		m.moveTo(core.StateWaitingForUser, "planner has questions")
 		return
 	}
+	if res.Report != "" {
+		m.postReport(res.Report)
+		return
+	}
+	m.t.Areas = core.CleanAreas(res.Areas)
 	hash := core.Digest(res.Design)
 	if hash != m.t.DesignHash {
 		m.t.DesignRevision++
@@ -640,7 +667,8 @@ func (m *machine) onImplementDone(o *core.JobOutcome) {
 		m.block("the implementer finished without changing anything")
 		return
 	}
-	if m.overFileBudget(res) || m.outOfScope(res) {
+	m.changedAreas(res)
+	if m.overFileBudget(res) || m.outsideTemplate(res) || m.outOfScope(res) {
 		return
 	}
 	m.enqueueMain(JobValidate, ValidatePayload{Stage: StagePrePR, SHA: res.HeadSHA}, "", 3)

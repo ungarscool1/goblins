@@ -16,7 +16,7 @@ func TestClaimOrderIsFairAcrossProjects(t *testing.T) {
 		{ID: "low", Project: "quiet", Priority: -1},
 	}
 	running := runningCounts{byProject: map[string]int{"busy": 2}, byLimit: map[string]int{}}
-	got := claimOrder(jobs, running, core.JobClaim{Held: map[string]bool{"gone": true}})
+	got := claimOrder(jobs, queueState{running: running}, core.JobClaim{Held: map[string]bool{"gone": true}})
 	want := []string{"urgent", "quiet", "busy-1", "busy-2"}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)

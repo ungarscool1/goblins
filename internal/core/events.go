@@ -25,6 +25,8 @@ const (
 	EventJobUsage        EventType = "job.usage"
 	EventTimerFired      EventType = "timer.fired"
 	EventOperatorCommand EventType = "operator.command"
+	// EventDependencyChanged tells a task to look at the tasks it waits for again.
+	EventDependencyChanged EventType = "dependency.changed"
 )
 
 // Event is an immutable envelope around a normalized signal. DedupKey

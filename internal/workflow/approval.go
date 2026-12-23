@@ -48,6 +48,9 @@ func intakeRefusal(ev core.Event, f Facts, p Policy) string {
 	if unattendedSignal(ev, f, p) {
 		return ""
 	}
+	if t, ok := p.FindTemplate(p.Template); ok && t.ReviewsOnly() {
+		return "this project only reviews pull requests"
+	}
 	if p.IntakeLabel != "" && (ev.Type != core.EventIssueLabeled || ev.Label != p.IntakeLabel) {
 		return "intake label not applied"
 	}

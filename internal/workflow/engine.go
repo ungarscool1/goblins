@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/ungarscool1/goblins/internal/core"
@@ -128,6 +129,10 @@ func (e *Engine) process(ctx context.Context, ev core.Event, now time.Time) erro
 		}
 	}
 
+	if err := e.aboutOthers(ctx, current, ev, policy, &facts); err != nil {
+		return err
+	}
+
 	d := Decide(current, ev, facts, policy)
 	commit := core.StateCommit{EventSeq: ev.Seq, EventOwner: e.Owner, Now: now}
 	if d.Task == nil {
@@ -138,14 +143,18 @@ func (e *Engine) process(ctx context.Context, ev core.Event, now time.Time) erro
 	if current != nil && current.ResumeState != "" {
 		resumeTo = current.ResumeState
 	}
-	if !CheckTaskTransition(d.Task.Kind, d.From, d.Task.State, resumeTo) {
+	if !checkDecision(d, policy, resumeTo) {
 		// A bug in the table or machine must stop the task, not corrupt it.
 		e.Log.Error("illegal transition refused", "task", d.Task.ID, "from", d.From, "to", d.Task.State)
 		return core.Errorf(core.KindInternal, "workflow.process", "illegal transition %s -> %s", d.From, d.Task.State)
 	}
 	commit.Task, commit.Design, commit.Jobs, commit.CancelKinds = d.Task, d.Design, d.Jobs, d.CancelKinds
+	commit.Claim = d.Claim
 	if current != nil {
 		commit.ExpectedVersion = current.Version
+		if waits := d.Task.WaitsFor(); !slices.Equal(waits, current.WaitsFor()) {
+			commit.Waits = &waits
+		}
 	}
 	if d.From != d.Task.State || d.IsNew {
 		commit.Transition = &core.Transition{TaskID: d.Task.ID, From: d.From, To: d.Task.State, Reason: d.Reason, EventSeq: ev.Seq, At: now}

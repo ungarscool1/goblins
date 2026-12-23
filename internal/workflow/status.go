@@ -74,6 +74,7 @@ var stageNames = map[core.State]string{
 	core.StateTesting: "Testing", core.StateAwaitingReview: "Awaiting review",
 	core.StateCompleted: "Done", core.StateBlocked: "Blocked", core.StateFailed: "Stopped",
 	core.StateCancelled: "Cancelled", core.StateQuotaPaused: "Paused",
+	core.StateWaitingForTask: "Waiting for another task",
 }
 
 // RenderStatus says where a task stands and what, if anything, a person needs to do. It is
@@ -87,6 +88,7 @@ func RenderStatus(t *core.Task, p Policy) string {
 	if t.Status.Note != "" {
 		fmt.Fprintf(&b, "Latest: %s\n\n", t.Status.Note)
 	}
+	b.WriteString(templateLine(t))
 	if t.Approval != nil {
 		fmt.Fprintf(&b, "- Design: revision %d, approved by @%s\n", t.Approval.Revision,
 			t.Approval.Approver.Login)
@@ -154,6 +156,8 @@ func nextStep(t *core.Task, p Policy) string {
 		return "fix the cause, then comment `/goblins resume`" + because("Blocked", t.Reason)
 	case core.StateQuotaPaused:
 		return "nothing, Goblins resumes on its own" + because("Paused", t.Reason)
+	case core.StateWaitingForTask:
+		return "nothing, Goblins goes on by itself" + because("It waits", t.Reason)
 	case core.StateCompleted:
 		if pr := t.PullRequest; pr != nil && !pr.Merged {
 			return "review the pull request, and merge it if it is right. Goblins does not merge it"

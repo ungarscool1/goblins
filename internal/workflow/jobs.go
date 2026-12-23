@@ -40,12 +40,16 @@ type PlanPayload struct {
 	Trigger string `json:"trigger"`
 }
 
-// PlanResult is what a planner job reports. Exactly one of Questions or Design
+// PlanResult is what a planner job reports. Exactly one of Questions, Design or Report
 // is set. It is untrusted model output, validated by the job handler.
 type PlanResult struct {
 	SessionID string   `json:"session_id"`
 	Questions []string `json:"questions,omitempty"`
 	Design    string   `json:"design,omitempty"`
+	// Report is what an investigation found, instead of a design.
+	Report string `json:"report,omitempty"`
+	// Areas are the files and directories the design says will change.
+	Areas []string `json:"areas,omitempty"`
 }
 
 // ImplementPayload parametrizes an implementer run.

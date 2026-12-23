@@ -241,6 +241,9 @@ func (s *Store) ReleaseEvent(ctx context.Context, seq int64, owner string, notBe
 // Commit implements core.StateStore.
 func (s *Store) Commit(ctx context.Context, c core.StateCommit) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.lockGraph(ctx, tx, c); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE events SET processed_at = ?, lease_owner = '', lease_until = 0
 			WHERE seq = ? AND lease_owner = ? AND processed_at IS NULL`), nanos(c.Now), c.EventSeq, c.EventOwner)
 		if err != nil {
@@ -286,35 +289,10 @@ func (s *Store) Commit(ctx context.Context, c core.StateCommit) error {
 				return err
 			}
 		}
-		if d := c.Design; d != nil {
-			if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO designs (task_id, revision, hash, body, created_at) VALUES (?, ?, ?, ?, ?)`),
-				t.ID, d.Revision, d.Hash, d.Body, nanos(c.Now)); err != nil {
-				return err
-			}
+		if err := s.commitWork(ctx, tx, c, t); err != nil {
+			return err
 		}
-		for _, k := range c.CancelKinds {
-			if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE jobs SET state = ?, lease_owner = '', lease_until = 0, updated_at = ?
-				WHERE task_id = ? AND kind = ? AND state IN (?, ?)`),
-				string(core.JobCancelled), nanos(c.Now), t.ID, string(k), string(core.JobPending), string(core.JobRunning)); err != nil {
-				return err
-			}
-		}
-		for _, j := range c.Jobs {
-			if j.IdempotencyKey == "" {
-				return core.Errorf(core.KindInvalid, "storage.commit", "job %s has no idempotency key", j.Kind)
-			}
-			attempts := j.MaxAttempts
-			if attempts <= 0 {
-				attempts = 3
-			}
-			if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO jobs (id, task_id, project, kind, idempotency_key, state, max_attempts, priority, limit_key, not_before, payload, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`),
-				newID("j-"), t.ID, t.Project, string(j.Kind), j.IdempotencyKey, string(core.JobPending), attempts, j.Priority, j.LimitKey,
-				nanos(j.NotBefore), string(j.Payload), nanos(c.Now), nanos(c.Now)); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.commitGraph(ctx, tx, c, t)
 	})
 }
 
@@ -351,7 +329,11 @@ func (s *Store) FindTask(ctx context.Context, project string, subject core.Subje
 }
 
 func (s *Store) tasks(ctx context.Context, q string, args ...any) ([]core.Task, error) {
-	rows, err := s.db.QueryContext(ctx, s.rebind(q), args...)
+	return s.tasksIn(ctx, s.db, q, args...)
+}
+
+func (s *Store) tasksIn(ctx context.Context, in querier, q string, args ...any) ([]core.Task, error) {
+	rows, err := in.QueryContext(ctx, s.rebind(q), args...)
 	if err != nil {
 		return nil, classify("storage.tasks", err)
 	}
@@ -475,7 +457,11 @@ func (s *Store) ClaimJob(ctx context.Context, c core.JobClaim) (*core.Job, error
 		if err != nil {
 			return err
 		}
-		ready := claimOrder(candidates, running, c)
+		queue, err := s.queueState(ctx, tx, running)
+		if err != nil {
+			return err
+		}
+		ready := claimOrder(candidates, queue, c)
 		if len(ready) == 0 {
 			return nil
 		}
@@ -489,7 +475,7 @@ func (s *Store) ClaimJob(ctx context.Context, c core.JobClaim) (*core.Job, error
 			return err
 		}
 		out = &j
-		return nil
+		return s.recordTurn(ctx, tx, j, now)
 	})
 	return out, err
 }

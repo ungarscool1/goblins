@@ -23,6 +23,19 @@ type Policy struct {
 	Commands PullRequestCommands
 	// Approval says when a design may be implemented without a person approving it.
 	Approval ApprovalProfile
+	// Templates are the known templates by name, and Template the one for new tickets. The
+	// first of TemplateLabels that a ticket has when work starts takes its place.
+	Templates      map[string]core.Template
+	Template       string
+	TemplateLabels []TemplateLabel
+	// Repository names what tasks change, so that tasks changing the same areas of it wait
+	// for each other, unless AllowOverlap.
+	Repository   string
+	AllowOverlap bool
+	// Tickets is where this project's tickets are, to find the ones a command names, and
+	// DependsOnProjects the other projects whose tasks its own may wait for.
+	Tickets           core.Subject
+	DependsOnProjects []string
 	// DesignStyle lays out design comments. It never changes what is approved.
 	DesignStyle DesignStyle
 	// BotLogins are identities that must never count as human approval.

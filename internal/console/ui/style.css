@@ -30,7 +30,7 @@ pre.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .state { font-weight: 600; }
 .state.blocked, .state.failed { color: var(--bad); }
-.state.waiting-for-user, .state.design-proposed, .state.awaiting-review, .state.quota-paused { color: var(--warn); }
+.state.waiting-for-user, .state.design-proposed, .state.awaiting-review, .state.quota-paused, .state.waiting-for-task { color: var(--warn); }
 .state.completed { color: var(--good); }
 .msg, .entry { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
 .msg header { padding: 0 0 4px; border: 0; color: var(--muted); font-size: 0.86rem; }

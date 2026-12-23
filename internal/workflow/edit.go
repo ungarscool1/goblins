@@ -15,7 +15,8 @@ func (m *machine) onEditWhilePaused() {
 	}
 	switch m.t.ResumeState {
 	case core.StateInvestigating:
-		m.t.PendingInput = true
+		// While waiting for another task, planning has not started: it will read the edit.
+		m.t.PendingInput = m.t.State != core.StateWaitingForTask
 	case core.StateWaitingForUser, core.StateDesignProposed:
 		m.replanOnResume()
 	case core.StateAgentReady, core.StateImplementing:
