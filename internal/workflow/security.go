@@ -64,8 +64,9 @@ func securityReasons(in GateInput, sha string) []string {
 	rec, policy := in.Task.Security, in.Policy.Security
 	current := rec != nil && rec.SHA == sha
 	var why []string
-	if policy.Required && !(current && (rec.Status == core.SecurityCompleted ||
-		rec.Status == core.SecurityNotNeeded)) {
+	done := current &&
+		(rec.Status == core.SecurityCompleted || rec.Status == core.SecurityNotNeeded)
+	if policy.Required && !done {
 		why = append(why, "the required security review of this commit has not been done")
 	}
 	if !needsSignOff(rec, sha) {
