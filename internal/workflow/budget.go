@@ -25,6 +25,7 @@ func (m *machine) count(o *core.JobOutcome) {
 func (m *machine) tidy() {
 	m.dropStaleDeployWait()
 	m.holdOverBudget()
+	m.waitForTasks()
 	m.tidyForeign()
 }
 

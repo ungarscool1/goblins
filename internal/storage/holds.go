@@ -48,26 +48,31 @@ func (s *Store) ActiveHolds(ctx context.Context, now time.Time) ([]core.LimitHol
 }
 
 // claimOrder picks what may start from jobs in queue order. Within a priority, the project
-// running the least goes first, so one busy project cannot take every slot from the others.
-func claimOrder(candidates []core.Job, running runningCounts, c core.JobClaim) []core.Job {
+// running the least goes first, then the one served least recently, so one busy project cannot
+// take every slot from the others. Within a project, the task holding up the longest chain of
+// others goes first.
+func claimOrder(candidates []core.Job, q queueState, c core.JobClaim) []core.Job {
 	var out []core.Job
 	for _, j := range candidates {
 		if j.Priority < c.MinPriority {
 			continue
 		}
-		if j.LimitKey != "" && (c.Held[j.LimitKey] || !running.allows(j, c)) {
+		if j.LimitKey != "" && (c.Held[j.LimitKey] || !q.running.allows(j, c)) {
 			continue
 		}
 		out = append(out, j)
 	}
-	share := func(j core.Job) int {
+	turn := func(j core.Job) (share int, served int64) {
 		if j.LimitKey == "" {
-			return 0
+			return 0, 0
 		}
-		return running.byProject[j.Project]
+		return q.running.byProject[j.Project], q.turns[j.Project]
 	}
 	slices.SortStableFunc(out, func(a, b core.Job) int {
-		return cmp.Or(cmp.Compare(b.Priority, a.Priority), cmp.Compare(share(a), share(b)))
+		shareA, servedA := turn(a)
+		shareB, servedB := turn(b)
+		return cmp.Or(cmp.Compare(b.Priority, a.Priority), cmp.Compare(shareA, shareB),
+			cmp.Compare(servedA, servedB), cmp.Compare(q.behind[b.TaskID], q.behind[a.TaskID]))
 	})
 	return out
 }

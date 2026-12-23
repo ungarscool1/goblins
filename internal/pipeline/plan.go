@@ -54,6 +54,7 @@ To propose a design, with every field filled in:
 ` + "```goblins-plan" + `
 {"design": {"scope": "", "architecture": "", "alternatives": "", "constraints": "",
  "implementation_plan": "", "tests": "", "security": "", "out_of_scope": "",
+ "areas": ["path/of/a/directory", "path/of/a/file"],
  "summary": {"change": "", "approach": "", "risks": "", "validation": ""}}}
 ` + "```" + `
 
@@ -64,6 +65,8 @@ change and why in one or two sentences, the approach in a few short points rathe
 list, only the risks and tradeoffs that matter for approval, and the test strategy rather than
 every test case. It must agree with the design, and it never replaces it: the full design is
 kept and is what gets approved and implemented.
+Areas are the few directories or files the change will touch, relative to the repository's root and
+as narrow as you can be sure of. Other work on them waits until this one is done.
 Questions are short and specific, one point each.`
 
 const implementerSystem = `You are the implementation stage of an automated software engineering
@@ -186,6 +189,8 @@ type designDoc struct {
 	Tests              string `json:"tests"`
 	Security           string `json:"security"`
 	OutOfScope         string `json:"out_of_scope"`
+	// Areas is optional: a task whose design names none does not hold back others.
+	Areas []string `json:"areas,omitempty"`
 	// Summary is optional, as older planners and fakes do not write one.
 	Summary *designSummary `json:"summary,omitempty"`
 }
@@ -252,5 +257,6 @@ func ParsePlan(output string) (questions []string, design string, err error) {
 		}
 		fmt.Fprintf(&b, "### %s\n\n%s\n\n", s[0], body)
 	}
+	b.WriteString(renderAreas(*raw.Design))
 	return nil, strings.TrimSpace(b.String()), nil
 }

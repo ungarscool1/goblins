@@ -30,6 +30,12 @@ func WriteAudit(ctx context.Context, w io.Writer, store core.StateStore, id stri
 	if task.Reason != "" {
 		_, _ = fmt.Fprintf(w, "reason: %s\n", task.Reason)
 	}
+	if task.Template != "" {
+		_, _ = fmt.Fprintf(w, "template: %s\n", task.Template)
+	}
+	for _, d := range task.DependsOn {
+		_, _ = fmt.Fprintf(w, "depends on: %s (%s), as %s asked\n", d.Ref, d.TaskID, d.By)
+	}
 	if task.Approval != nil {
 		_, _ = fmt.Fprintf(w, "design: revision %d, approved by %s\n", task.Approval.Revision,
 			task.Approval.Approver.Login)

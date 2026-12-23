@@ -36,7 +36,8 @@ func decideTerminal(task *core.Task, ev core.Event, f Facts, p Policy) Decision 
 // failed before the step was recorded starts over from planning.
 func (m *machine) retry(who string) {
 	switch m.t.ResumeState {
-	case "", core.StateBlocked, core.StateQuotaPaused, core.StateDiscovered:
+	case "", core.StateBlocked, core.StateQuotaPaused, core.StateWaitingForTask,
+		core.StateDiscovered:
 		m.t.ResumeState, m.t.CurrentJob = core.StateInvestigating, nil
 		if m.t.Foreign() {
 			m.t.ResumeState = core.StateReviewing // there is nothing to plan
@@ -48,4 +49,5 @@ func (m *machine) retry(who string) {
 	m.t.TokenBudgetFrom = m.t.TokensUsed
 	m.comment(fmt.Sprintf("Run again by @%s, from where it failed.", who))
 	m.resume("run again by " + who)
+	m.reclaim()
 }

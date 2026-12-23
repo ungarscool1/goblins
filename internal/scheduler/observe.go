@@ -63,7 +63,8 @@ func (s *Scheduler) countStalled(ctx context.Context) int {
 	stalled := 0
 	for _, t := range tasks {
 		if t.State.IsTerminal() || t.State.IsWaiting() || t.State == core.StateBlocked ||
-			t.State == core.StateQuotaPaused || s.Now().Sub(t.UpdatedAt) < s.Cfg.StallAfter {
+			t.State == core.StateQuotaPaused || t.State == core.StateWaitingForTask ||
+			s.Now().Sub(t.UpdatedAt) < s.Cfg.StallAfter {
 			continue
 		}
 		jobs, err := s.Store.ListJobs(ctx, t.ID)

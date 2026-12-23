@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -25,6 +26,8 @@ const (
 	StateFailed         State = "failed"
 	StateCancelled      State = "cancelled"
 	StateQuotaPaused    State = "quota-paused"
+	// StateWaitingForTask waits for other tasks, and goes on by itself once they are done.
+	StateWaitingForTask State = "waiting-for-task"
 )
 
 // TaskKind distinguishes full issue workflows from work on other people's pull requests.
@@ -74,6 +77,21 @@ type Task struct {
 	Subject Subject  `json:"subject"`
 	State   State    `json:"state"`
 	Version int64    `json:"version"`
+
+	// Template names what selects the task's steps. Empty means TemplateDefault.
+	Template string `json:"template,omitempty"`
+	// DependsOn are the tasks this one starts after. HeldBy are the unfinished ones changing
+	// an area it is about to change, while it waits for them.
+	DependsOn []Dependency `json:"depends_on,omitempty"`
+	HeldBy    []string     `json:"held_by,omitempty"`
+	// DependencyFailed says the task is blocked only because one of DependsOn did not complete.
+	DependencyFailed bool `json:"dependency_failed,omitempty"`
+	// Areas are the files and directories the design says will change. OverlapAllowed is the
+	// operator letting this task change them while others do.
+	Areas          []string `json:"areas,omitempty"`
+	OverlapAllowed bool     `json:"overlap_allowed,omitempty"`
+	// ReportCommentKey identifies the comment with an investigation's report, until it is posted.
+	ReportCommentKey string `json:"report_comment_key,omitempty"`
 
 	Title            string `json:"title,omitempty"`
 	RequirementsHash string `json:"requirements_hash,omitempty"`
@@ -259,7 +277,12 @@ type StateCommit struct {
 	Jobs            []JobDraft
 	// CancelKinds cancels pending and running jobs of Task with these kinds.
 	CancelKinds []JobKind
-	Now         time.Time
+	// Waits, when set, replaces the tasks that Task waits for. A cycle yields KindConflict.
+	Waits *[]string
+	// Claim, when set, records the areas Task is changing. An exclusive one overlapping with
+	// another task's yields KindConflict.
+	Claim *ClaimRequest
+	Now   time.Time
 }
 
 // StateCount is how many tasks are in a state.
@@ -332,7 +355,8 @@ type StateStore interface {
 	// ReleaseEvent gives up a lease so the event is retried at notBefore.
 	ReleaseEvent(ctx context.Context, seq int64, owner string, notBefore time.Time) error
 	// Commit applies the result of processing an event. A stale version or lost
-	// lease yields KindConflict and changes nothing.
+	// lease yields KindConflict and changes nothing. When a task finishes, starts again after
+	// it had, or gives up its claim, the tasks waiting for it get an EventDependencyChanged.
 	Commit(ctx context.Context, c StateCommit) error
 
 	GetTask(ctx context.Context, id string) (Task, error)
@@ -342,6 +366,10 @@ type StateStore interface {
 	ListTasks(ctx context.Context, project string) ([]Task, error)
 	// DueTasks lists tasks paused until a time that has passed.
 	DueTasks(ctx context.Context, now time.Time) ([]Task, error)
+	// WaitGraph returns what every task that may still run waits for.
+	WaitGraph(ctx context.Context) (WaitGraph, error)
+	// AreaClaims lists the areas of a repository that unfinished tasks are changing.
+	AreaClaims(ctx context.Context, repository string) ([]AreaClaim, error)
 	ListTransitions(ctx context.Context, taskID string) ([]Transition, error)
 	GetDesign(ctx context.Context, taskID string, revision int) (Design, error)
 
@@ -389,6 +417,16 @@ type StateStore interface {
 
 	Ping(ctx context.Context) error
 	Close() error
+}
+
+// WaitsFor lists the tasks whose end this one has to be told about.
+func (t *Task) WaitsFor() []string {
+	out := slices.Clone(t.HeldBy)
+	for _, d := range t.DependsOn {
+		out = append(out, d.TaskID)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // IsTerminal reports whether the task is finished for good.
