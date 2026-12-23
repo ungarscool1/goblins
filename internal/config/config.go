@@ -118,6 +118,7 @@ type Project struct {
 	BaseBranch       string          `yaml:"base_branch,omitempty"`
 	Validation       string          `yaml:"validation,omitempty"`
 	Review           string          `yaml:"review,omitempty"`
+	Security         Security        `yaml:"security,omitempty"`
 	Notification     string          `yaml:"notification,omitempty"`
 	Environment      Environment     `yaml:"environment,omitempty"`
 	Memory           Memory          `yaml:"memory,omitempty"`
@@ -455,6 +456,7 @@ func (c *Config) Validate(known TypeChecker) error {
 		}
 		p.Environment.validate(path, p, c.Environments, add)
 		p.Memory.validate(path, c.Knowledge, add)
+		p.Security.validate(path, p, c.Reviews, add)
 		ref("stages.planner.agent", p.Stages.Planner.Agent, c.Agents, true)
 		ref("stages.planner.runtime", p.Stages.Planner.Runtime, c.Runtimes, true)
 		ref("stages.implementer.agent", p.Stages.Implementer.Agent, c.Agents, true)

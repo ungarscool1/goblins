@@ -120,6 +120,8 @@ type Task struct {
 	Status StatusComment `json:"status,omitzero"`
 	// LastReview is what the latest automated review of the pull request found.
 	LastReview *ReviewNote `json:"last_review,omitempty"`
+	// Security is the latest security review, when the project has one.
+	Security *SecurityRecord `json:"security,omitempty"`
 	// ChecksHandledSHA is the commit whose failed CI was already sent to the implementer.
 	ChecksHandledSHA string `json:"checks_handled_sha,omitempty"`
 	// CorrectionFeedback is what the review asked of the implementer in the current round.

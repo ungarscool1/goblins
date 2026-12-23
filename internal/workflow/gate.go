@@ -22,6 +22,7 @@ type MergePolicy struct {
 	// SensitivePaths maps a category to path patterns, where ** spans directories. A change
 	// touching one always needs a person, and is never merged automatically.
 	SensitivePaths map[string][]string
+	Security       SecurityPolicy
 	// AutoMerge rules are off unless a project lists one.
 	AutoMerge []AutoMergeRule
 }
@@ -58,11 +59,13 @@ type GateInput struct {
 	MinPerm core.Permission
 }
 
-// EvaluateGate applies a merge policy to one commit. It is pure, and it counts nothing an
-// automated reviewer said: no review is ever a proof of safety.
+// EvaluateGate applies a merge policy to one commit. It is pure. What an automated reviewer said
+// never helps a commit through, as no review is a proof of safety; a security review can only
+// ask for more.
 func EvaluateGate(in GateInput) core.MergeGate {
 	pr, sha := in.Result.PullRequest, in.Task.HeadSHA
-	gate := core.MergeGate{SHA: sha, Categories: sensitiveCategories(in.Result.Files, in.Policy)}
+	gate := core.MergeGate{SHA: sha, Categories: riskCategories(
+		sensitiveCategories(in.Result.Files, in.Policy), in.Task.Security, sha)}
 	var why []string
 	if pr.Draft {
 		why = append(why, "it is still a draft")
@@ -76,6 +79,7 @@ func EvaluateGate(in GateInput) core.MergeGate {
 	why = append(why, checkReasons(in)...)
 	why = append(why, reviewReasons(in, sha)...)
 	why = append(why, protectionReasons(in)...)
+	why = append(why, securityReasons(in, sha)...)
 	for _, c := range gate.Categories {
 		why = append(why, fmt.Sprintf("it touches %s code, which a person has to look at", c))
 	}
@@ -203,7 +207,7 @@ func sensitiveCategories(files []string, p MergePolicy) []string {
 	var out []string
 	for _, category := range slices.Sorted(maps.Keys(p.SensitivePaths)) {
 		if slices.ContainsFunc(files, func(f string) bool {
-			return matchesAny(f,
+			return MatchesAny(f,
 				p.SensitivePaths[category])
 		}) {
 			out = append(out, category)
@@ -219,6 +223,9 @@ func autoMergeRule(in GateInput) (string, bool) {
 	if !in.Result.CanMerge || len(in.Result.Files) == 0 || len(in.Result.Checks) == 0 {
 		return "", false
 	}
+	if needsSignOff(in.Task.Security, in.Task.HeadSHA) {
+		return "", false // the person who signed it off also merges it
+	}
 	floor := in
 	floor.Policy.MinHumanApprovals = max(in.Policy.MinHumanApprovals, 1)
 	if len(reviewReasons(floor, in.Task.HeadSHA)) > 0 {
@@ -229,7 +236,7 @@ func autoMergeRule(in GateInput) (string, bool) {
 			continue
 		}
 		if !slices.ContainsFunc(in.Result.Files, func(f string) bool {
-			return !matchesAny(f,
+			return !MatchesAny(f,
 				r.Paths)
 		}) {
 			return r.Name, true
@@ -238,7 +245,8 @@ func autoMergeRule(in GateInput) (string, bool) {
 	return "", false
 }
 
-func matchesAny(file string, patterns []string) bool {
+// MatchesAny says whether a file matches one of the path patterns, where ** spans directories.
+func MatchesAny(file string, patterns []string) bool {
 	return slices.ContainsFunc(patterns, func(p string) bool { return matchPath(p, file) })
 }
 

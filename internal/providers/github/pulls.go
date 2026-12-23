@@ -129,7 +129,7 @@ func (s *SCM) ListReviews(ctx context.Context, repo core.RepoRef, number string)
 		out = append(out, core.Review{ID: strconv.FormatInt(r.ID, 10), Author: author,
 			Verdict: r.verdict(),
 			Body:    r.Body, CommitSHA: r.CommitID, Dismissed: r.State == "DISMISSED",
-			Own: author.Type == core.ActorBot && author.Login == own})
+			Own: author.Type == core.ActorBot && author.Login == own, At: r.SubmittedAt})
 		return nil
 	})
 	return out, err

@@ -187,7 +187,7 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 		return nil, core.Errorf(core.KindForbidden, "pipeline.review",
 			"this project configures no reviewer and does not allow skipping review")
 	}
-	if len(pr.reviewers()) == 0 {
+	if len(pr.reviewers()) == 0 && pr.Security == nil {
 		return workflow.ReviewResult{Result: core.ReviewResult{Verdict: core.VerdictSkipped,
 			Summary: "no independent reviewer is configured"}}, nil
 	}
@@ -211,14 +211,23 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 	req := core.ReviewRequest{Repo: pr.Repo, PullRequest: *jc.Task.PullRequest, HeadSHA: sha,
 		Design: design, Labels: p.labels(jc)}
 	advise := len(pr.advisers()) > 0
-	if advise || slices.ContainsFunc(reviewers, wantsWorkspace) {
+	needed := (pr.Security != nil && pr.Security.Required) || slices.ContainsFunc(reviewers, wantsWorkspace)
+	if advise || needed || pr.Security != nil {
 		if err := p.reviewCheckout(ctx, jc, pr, sha, &req); err != nil {
-			if slices.ContainsFunc(reviewers, wantsWorkspace) {
+			if needed {
 				return nil, err
 			}
-			jc.Log("system", "no checkout to advise on: "+core.UserMessage(err))
+			jc.Log("system", "no checkout to read the change from: "+core.UserMessage(err))
 			advise = false
 		}
+	}
+	security, err := p.securityReview(ctx, jc, pr, req)
+	if err != nil {
+		return nil, err
+	}
+	if security.Stops() {
+		return workflow.ReviewResult{SHA: sha, Security: security},
+			p.postSecurity(ctx, jc, pr, req.Diff, security)
 	}
 	// Advice comes first: it is cached by commit, while a review that is lost to a retry is paid
 	// for again.
@@ -242,7 +251,15 @@ func (p *Pipeline) review(ctx context.Context, jc scheduler.JobContext) (any, er
 			return nil, err
 		}
 	}
-	return workflow.ReviewResult{SHA: sha, Result: all}, nil
+	if err := p.postSecurity(ctx, jc, pr, req.Diff, security); err != nil {
+		return nil, err
+	}
+	all.Findings = append(slices.Clip(all.Findings), securityFindings(security)...)
+	return workflow.ReviewResult{SHA: sha, Result: all, Security: security}, nil
+}
+
+func lastAttempt(jc scheduler.JobContext) bool {
+	return jc.Job.MaxAttempts > 0 && jc.Job.Attempt >= jc.Job.MaxAttempts
 }
 
 func wantsWorkspace(r core.ReviewProvider) bool { return r.Info().Has(core.CapReviewWorkspace) }
@@ -251,7 +268,6 @@ func wantsWorkspace(r core.ReviewProvider) bool { return r.Info().Has(core.CapRe
 // skipped if the project accepts that.
 func (p *Pipeline) independentReview(ctx context.Context, jc scheduler.JobContext, pr *Project,
 	reviewers []core.ReviewProvider, req core.ReviewRequest) (core.ReviewResult, error) {
-	lastAttempt := jc.Job.MaxAttempts > 0 && jc.Job.Attempt >= jc.Job.MaxAttempts
 	var firstErr error
 	var failed []string
 	for i, r := range reviewers {
@@ -264,7 +280,7 @@ func (p *Pipeline) independentReview(ctx context.Context, jc scheduler.JobContex
 			res.Provider = cmp.Or(res.Provider, r.Info().Name)
 			return res, nil
 		}
-		if !unavailable(err, lastAttempt) {
+		if !unavailable(err, lastAttempt(jc)) {
 			return core.ReviewResult{}, err
 		}
 		jc.Log("system", fmt.Sprintf("reviewer %s is unavailable: %s", r.Info().Name,
@@ -343,34 +359,49 @@ func (p *Pipeline) pinnedDiff(ctx context.Context, jc scheduler.JobContext, pr *
 	return prepared.BaseSHA, strings.ToValidUTF8(out.Stdout, "\uFFFD"), nil
 }
 
-// publishReview posts a review once per commit and prompt version. It is always published
-// as a comment: an automated reviewer's verdict must neither satisfy nor block a person's
-// branch protection, and a change request by a bot could never be cleared without a person
-// dismissing it.
+// publishReview posts a review once per commit and prompt version.
 func (p *Pipeline) publishReview(ctx context.Context, jc scheduler.JobContext, pr *Project, sha,
 	diff string, res core.ReviewResult) error {
+	return p.post(ctx, jc, pr, posting{sha: sha, diff: diff, findings: res.Findings,
+		key: fmt.Sprintf("%s/review/%s/%s", jc.Task.ID, sha, workflow.ReviewPromptVersion),
+		body: func(rest []core.ReviewFinding) string {
+			return reviewBody(sha, res, rest)
+		}})
+}
+
+// posting is something to say on one commit of a pull request. body words what goes with the
+// findings that could not be shown next to their line.
+type posting struct {
+	key, sha, diff string
+	findings       []core.ReviewFinding
+	body           func(rest []core.ReviewFinding) string
+}
+
+// post publishes findings, once per key. It is always as a comment: an automated reviewer's
+// verdict must neither satisfy nor block a person's branch protection, and a change request by a
+// bot could never be cleared without a person dismissing it.
+func (p *Pipeline) post(ctx context.Context, jc scheduler.JobContext, pr *Project,
+	what posting) error {
 	var inline []core.InlineComment
 	var rest []core.ReviewFinding
-	lines := diffLines(diff)
+	lines := diffLines(what.diff)
 	canInline := pr.SCM.Info().Has(core.CapSCMInlineReview)
-	for _, f := range res.Findings {
+	for _, f := range what.findings {
 		// Without a diff, placing it is worth a try: a refusal is handled below.
-		if canInline && f.Path != "" && f.Line > 0 && (diff == "" || lines[f.Path][f.Line]) {
+		if canInline && f.Path != "" && f.Line > 0 && (what.diff == "" || lines[f.Path][f.Line]) {
 			inline = append(inline, core.InlineComment{Path: f.Path, Line: f.Line,
 				Body: fmt.Sprintf("**%s** (%s confidence): %s", f.Severity, f.Confidence, f.Body)})
 		} else {
 			rest = append(rest, f)
 		}
 	}
-	draft := core.ReviewDraft{IdempotencyKey: fmt.Sprintf("%s/review/%s/%s", jc.Task.ID, sha,
-		workflow.ReviewPromptVersion), Verdict: core.VerdictComment, Comments: inline,
-		CommitSHA: sha}
-	draft.Body = reviewBody(sha, res, rest)
+	draft := core.ReviewDraft{IdempotencyKey: what.key, Verdict: core.VerdictComment,
+		Comments: inline, CommitSHA: what.sha, Body: what.body(rest)}
 	err := pr.SCM.PostReview(ctx, pr.Repo, jc.Task.PullRequest.Number, draft)
 	if core.IsKind(err, core.KindInvalid) && len(inline) > 0 {
 		// The SCM refuses a whole review over one misplaced comment. The findings matter more
 		// than where they appear.
-		draft.Comments, draft.Body = nil, reviewBody(sha, res, res.Findings)
+		draft.Comments, draft.Body = nil, what.body(what.findings)
 		err = pr.SCM.PostReview(ctx, pr.Repo, jc.Task.PullRequest.Number, draft)
 	}
 	return err

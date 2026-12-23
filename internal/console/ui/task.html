@@ -13,6 +13,7 @@
     {{with .Task.PullRequest}}<dt>Pull request</dt><dd>{{if .URL}}<a href="{{.URL}}" rel="noreferrer">#{{.Number}}</a>{{else}}#{{.Number}}{{end}}{{if .Merged}} (merged){{else if .Draft}} (draft){{end}}</dd>{{end}}
     {{if .Task.HeadSHA}}<dt>Commit</dt><dd><code>{{.Task.HeadSHA}}</code></dd>{{end}}
     {{with .Task.ValidatedReport}}<dt>Tests</dt><dd>{{.Status}} at <code>{{$.Task.ValidatedSHA}}</code>. {{.Summary}}</dd>{{end}}
+    {{with .Task.Security}}<dt>Security review</dt><dd>{{.Status}} at <code>{{.SHA}}</code>{{if .Provider}}, {{.Provider}} ({{.Capability}}){{end}}.{{if .Reason}} {{.Reason}}{{end}}{{range $i, $a := .Areas}}{{if $i}}, {{else}} High-risk areas: {{end}}{{$a}}{{end}}</dd>{{end}}
     {{range $k, $v := .Task.Loops}}{{if ne $k "seq"}}<dt>Rounds</dt><dd>{{$k}}: {{$v}}</dd>{{end}}{{end}}
   </dl>
 
@@ -50,6 +51,26 @@
     <pre class="text">{{.Body}}</pre>
   </section>
   {{end}}
+
+  {{with .Task.Security}}{{if or .Findings .Unreadable .Partial .SensitiveSHA}}
+  <section>
+    <h2>Security findings</h2>
+    {{if .Partial}}<p class="hint">The review did not cover the whole change.</p>{{end}}
+    {{if .Unreadable}}<p class="hint">Findings that could not be used: {{.Unreadable}}. The transcript says why.</p>{{end}}
+    {{if .SensitiveSHA}}<p class="hint">Something sensitive was raised on <code>{{.SensitiveSHA}}</code>. Merging needs the boundary checks to pass, and a person to approve the exact commit.</p>{{end}}
+    {{range .Findings}}
+    <article class="msg">
+      <header>{{.Severity}} ({{.Confidence}} confidence) · {{.Title}} · <code>{{.Path}}{{if .Line}}:{{.Line}}{{end}}</code></header>
+      <pre class="text">Impact: {{.Impact}}
+
+Evidence:
+{{.Evidence}}
+
+Recommended test: {{.Test}}</pre>
+    </article>
+    {{end}}
+  </section>
+  {{end}}{{end}}
 
   <section>
     <h2>Conversation</h2>

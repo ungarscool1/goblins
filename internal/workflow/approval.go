@@ -165,7 +165,7 @@ func scopeViolation(a ApprovalProfile, res ImplementResult) string {
 	}
 	var out []string
 	for _, p := range res.ChangedPaths {
-		if matchesAny(p, a.denied()) || !matchesAny(p, a.AllowedPaths) {
+		if MatchesAny(p, a.denied()) || !MatchesAny(p, a.AllowedPaths) {
 			out = append(out, "`"+safePath(p)+"`")
 		}
 		if len(out) == 10 {
