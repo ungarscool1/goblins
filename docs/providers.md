@@ -57,6 +57,11 @@ A `ReviewProvider` advertising `review.workspace` gets a read-only checkout of t
 branch's tip and the diff. One that also advertises `review.advisory` adds findings to a review without
 counting as one, which suits static analysis: see [pr-lens.md](pr-lens.md).
 
+A `SecurityReviewer` is also of kind `review`, and advertises `review.security`. It says which security
+capabilities the account may use, and unattended or not, before it audits anything. It is never the
+independent review: see [security-review.md](security-review.md). `codex-security` is the only one, and
+cannot run an audit yet.
+
 ## Versioning
 
 `core.ContractVersion` is bumped on breaking changes to the contracts. Adapters

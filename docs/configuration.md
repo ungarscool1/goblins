@@ -239,6 +239,11 @@ somebody else wrote. Everything is off by default, and `review` and `fix` are se
 | `min_review_permission` | `write` | Least access for `review`: `write` or `admin` |
 | `min_fix_permission` | `write` | Least access for `fix`: `write` or `admin` |
 
+## Security review
+
+`security` has high-risk changes audited, on top of the independent review. It is off by default, and no
+real provider can run an audit yet. See [security-review.md](security-review.md) for its keys.
+
 ## Skipping checks is an explicit choice
 
 A project must name a `validation`, or set `policy.allow_unvalidated_draft_pr: true`. It must

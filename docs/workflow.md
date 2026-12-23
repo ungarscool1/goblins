@@ -167,6 +167,10 @@ the code, and none is assumed.
 A provider that only advises, such as [PR Lens](pr-lens.md), is not in that order. It runs first, and its
 findings are added to those of the reviewer. If it fails, the review goes on without it.
 
+A project can also have high-risk changes audited by a [security review](security-review.md), before the
+others. It is optional and off by default. If it is required and cannot be done, or needs someone to
+authenticate, the task blocks before any other reviewer is paid for.
+
 | Situation                                        | Effect                                        |
 | ------------------------------------------------ | --------------------------------------------- |
 | Reviewer has no login, no quota or lacks a feature | The next reviewer takes over                |
@@ -288,7 +292,10 @@ The gate is a pure function (`EvaluateGate`) reporting what stands between a com
 - no person has an active change request, and no remark by a person is unresolved;
 - `min_human_approvals` (default 1) people approved **this commit**, with `min_approve_permission`, on
   the `approvers` list if there is one, and not being the author. Automation never counts;
-- with `require_branch_protection`, the base is known to be protected. Unknown is not protected.
+- with `require_branch_protection`, the base is known to be protected. Unknown is not protected;
+- with a [security review](security-review.md#sensitive-findings), a required audit of this commit was
+  done, and what an audit left open has its boundary checks passed and a person's approval of this
+  commit, given after the audit.
 
 A change touching a sensitive area (authentication, cryptography, network, automation, plus
 `sensitive_paths`) is always reported as needing a person.

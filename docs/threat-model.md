@@ -70,6 +70,9 @@ GitHub, Anthropic or Docker being compromised.
 | Paid API fallback                     | Billing variables unset, API key options refused without `billing_mode: api_key`, API-keyed sessions discarded, reviewers mixing subscriptions and keys refused at startup | Go code, wrapper |
 | An API key agent uses or sends another credential | Only the configured key is passed; other credentials and custom endpoints are unset; a run reporting any other source is discarded | Go code, wrapper |
 | A repository steals the API key through CLI settings, hooks or MCP | Restricted mode ignores them, and file tools cannot read the process environment. Checked with a canary key ([ADR 0011](adr/0011-claude-api-key-opt-in.md)) | CLI restricted mode |
+| A security review is run without the right to, or replaced by a lesser one | What the account may do is checked before each audit, and unknown counts as no. A login or a person's approval is never taken as unattended use, and a report from another capability is refused ([ADR 0015](adr/0015-security-review-provider.md)) | Go code |
+| A pull request avoids its security review | Risk comes from Goblins' and the operator's rules on the pinned diff. Nothing in the change can turn one off, and what cannot be read is high-risk | Go code |
+| A sensitive security finding is merged unseen | Boundary checks passed on this commit, and a person's approval of it given after the audit. Neither a clean later audit, a missing provider nor an `auto_merge` rule lifts that. People can still merge on the SCM | Go code |
 | Runaway cost                          | Concurrency limits, bounded loops, deadlines, pause on quota, a token budget per task (`max_task_tokens`) | Go code |
 | Secrets in logs                       | `core.Secret`, redacting logger and transcript, no raw CLI output in messages | Go code |
 | Secrets in check output on the ticket | Validation gets no credentials; output is redacted, bounded and fenced. Redaction only knows common shapes, so a secret a repository already holds can still be printed | Go code, separate containers |
@@ -93,6 +96,12 @@ satisfy branch protection. Goblins has no code path that dismisses a review or r
 An analysis tool such as [PR Lens](pr-lens.md) reads hostile files, so its report is untrusted too. It
 runs in a sandbox with no login, token or network. A report is refused whole if it is oversized,
 departs from its schema, names a path outside the repository or is about another commit.
+
+The report of a [security review](security-review.md) is untrusted in the same way, but one bad finding
+does not lose the others: it is counted, and needs a person, since it may have been the worst one. The
+audit is told to read code only, and never to touch a live system or write an exploit. That is an
+instruction, not a boundary: whoever adds a real provider has to run it without credentials in reach
+and without a way out of its container.
 
 ### Other people's pull requests
 
@@ -152,6 +161,9 @@ These are real and accepted for P0. Read them before pointing Goblins at anythin
     makes sure that its own is exact and in force, and only warns about other `NetworkPolicy` objects
     in the namespace. It does not look at cluster-wide policies, or at those of Cilium or Calico. The
     operator is responsible for them ([kubernetes.md](kubernetes.md#the-model-network)).
-13. **On Docker, runs on the `model` network share it.** Two compromised runs could pass data to each
+13. **The risk rules find words, not meaning.** A change that weakens security without using any of them
+    is not audited, unless a rule of the project names it. The independent review still sees it.
+14. **Findings of a security review are public on a public repository**, before they are fixed.
+15. **On Docker, runs on the `model` network share it.** Two compromised runs could pass data to each
     other, though neither has another way out
     ([docker-runtime.md](docker-runtime.md#the-model-network)).

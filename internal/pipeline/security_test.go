@@ -363,6 +363,7 @@ func TestAFindingThatCannotBeUsedNeedsASignOff(t *testing.T) {
 			Data: fake.SecurityJSON(req.HeadSHA, map[string]any{"severity": "critical"})}, nil
 	}
 	w := audited(t, s, riskyLine)
+	w.policy.Merge.MinHumanApprovals = 0
 	if g := w.look().Gate; g.State != core.GateWaiting {
 		t.Fatalf("gate = %+v", g)
 	}
