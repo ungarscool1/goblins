@@ -16,7 +16,7 @@ type Security struct {
 	Allowed []core.Entitlement
 	// Report answers an audit. Without it, one finds nothing.
 	Report func(req core.SecurityRequest) (core.SecurityReport, error)
-	// Audits are the requests received.
+	// Audits are the requests received, refused ones included.
 	Audits []core.SecurityRequest
 }
 
@@ -45,6 +45,7 @@ func (s *Security) Audit(_ context.Context, req core.SecurityRequest) (core.Secu
 	error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.Audits = append(s.Audits, req)
 	for _, e := range s.Allowed {
 		usable := e.State == core.EntitlementAvailable && e.Unattended
 		if e.Capability == req.Capability && !usable {
@@ -52,7 +53,6 @@ func (s *Security) Audit(_ context.Context, req core.SecurityRequest) (core.Secu
 				e.Reason)
 		}
 	}
-	s.Audits = append(s.Audits, req)
 	if s.Report != nil {
 		return s.Report(req)
 	}

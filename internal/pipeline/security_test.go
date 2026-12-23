@@ -355,6 +355,23 @@ func TestSensitiveFindingsNeedBoundaryChecksAndASignOff(t *testing.T) {
 	}
 }
 
+// What could not be read may have been the worst of it.
+func TestAFindingThatCannotBeUsedNeedsASignOff(t *testing.T) {
+	s, f := auditor(false, usable)
+	f.Report = func(req core.SecurityRequest) (core.SecurityReport, error) {
+		return core.SecurityReport{Capability: req.Capability,
+			Data: fake.SecurityJSON(req.HeadSHA, map[string]any{"severity": "critical"})}, nil
+	}
+	w := audited(t, s, riskyLine)
+	if g := w.look().Gate; g.State != core.GateWaiting {
+		t.Fatalf("gate = %+v", g)
+	}
+	w.approve(w.task().HeadSHA)
+	if g := w.look().Gate; g.State != core.GateReady {
+		t.Fatalf("gate = %+v", g)
+	}
+}
+
 // The provider raised something on one commit and is gone by the next: the need for a person
 // stays, whether the entitlement lapsed or the operator took the review out.
 func TestAProviderThatDisappearsLeavesItsFindingsStanding(t *testing.T) {
