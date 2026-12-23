@@ -66,6 +66,7 @@ func claimJobs(ctx context.Context, t *testing.T, s core.StateStore, worker int,
 // Run executes the suite. build must return a fresh, empty store.
 func Run(t *testing.T, build func(t *testing.T) core.StateStore) {
 	ctx := context.Background()
+	t.Run("graph", func(t *testing.T) { runGraph(t, build) })
 
 	t.Run("event dedup", func(t *testing.T) {
 		s := build(t)
