@@ -23,6 +23,7 @@ inside job results.
 | `completed`        | The pull request was merged, or the report was the end (`stop_at_report`) |
 | `blocked`          | A person must act; the reason is on the task and ticket |
 | `quota-paused`     | Usage limit or login required; resumes on a timer       |
+| `waiting-for-task` | Other tasks come first; goes on by itself once they are done |
 | `failed`           | Unrecoverable; reported on the ticket                   |
 | `cancelled`        | Closed or cancelled by a permitted person               |
 
@@ -31,7 +32,7 @@ inside job results.
 | From               | To                                                         |
 | ------------------ | ---------------------------------------------------------- |
 | `discovered`       | `investigating`, `reviewing` (review-only tasks)           |
-| `investigating`    | `waiting-for-user`, `design-proposed`, `investigating`, `agent-ready` (unattended) |
+| `investigating`    | `waiting-for-user`, `design-proposed`, `investigating`, `agent-ready` (unattended), `completed` (an investigation's report was posted) |
 | `waiting-for-user` | `investigating`                                            |
 | `design-proposed`  | `agent-ready`, `investigating`, `implementing` (a change that left the unattended scope, approved) |
 | `agent-ready`      | `implementing`, `investigating` (requirements changed), `design-proposed` (left the unattended scope) |
@@ -40,9 +41,9 @@ inside job results.
 | `reviewing`        | `testing`, `implementing` (findings to correct), `awaiting-review`, `completed` (review-only tasks) |
 | `testing`          | `awaiting-review`, `completed` (`stop_at_report`)          |
 | `awaiting-review`  | `reviewing` (new head), `implementing` (actionable feedback), `completed` (merged), `cancelled` (closed) |
-| any active         | `blocked`, `quota-paused`, `failed`, `cancelled`           |
-| `blocked`, `quota-paused` | the state recorded when they were entered, or `investigating` if requirements changed meanwhile |
-| `failed`           | the state it failed in, on `/goblins retry` only, or `investigating` when that is unknown |
+| any active         | `blocked`, `quota-paused`, `waiting-for-task`, `failed`, `cancelled` |
+| `blocked`, `quota-paused`, `waiting-for-task` | the state recorded when they were entered, or `investigating` if requirements changed meanwhile |
+| `failed`           | the state it failed in, on `/goblins retry` only, or `investigating` when that is unknown. `waiting-for-task` or `blocked` if a task it depends on is not done |
 
 A task about somebody else's pull request (`review-only`) can also go from `blocked`, `completed`,
 `failed` or `cancelled` to `reviewing`, when a person gives a
@@ -74,11 +75,55 @@ kind of task only, so a bug in the machine stops a task instead of corrupting it
    saying `/goblins resume` resets them.
 9. **Waiting costs nothing.** Idle states run no job, for as long as it takes.
 
-## Not implemented yet
+## Templates
 
-Blocking a task on another issue it depends on is **not part of P0**, although #4 lists
-it. Each task proceeds on its own, so sequence dependent issues by hand. Dependency
-planning is tracked in #25.
+A task runs the steps of its [template](blueprints.md#templates). A template can end a task after
+planning or restrict the paths it changes, and nothing else: none of the invariants above asks it.
+
+## Tasks that wait for others
+
+### Dependencies
+
+A person who may approve designs says which tickets come first, in a comment on the ticket that waits:
+
+```text
+/goblins depends-on #12 #14
+/goblins depends-on none
+```
+
+- The command replaces the whole list. Name a ticket by its number or key, and after `project:` when it
+  is in another project, such as `api:12`. Goblins must already have a task for it.
+- It works until a design is approved. Work that has started has its own copy of the code already.
+- The task waits as `waiting-for-task`, before planning. Any planning under way stops.
+- A dependency is met when its task is `completed`. That means **merged**, or reported if its project
+  sets `stop_at_report`. In that case the next task starts from a base without the change.
+- If it fails or is cancelled, the tasks after it become `blocked`, with a comment and a notification.
+  They go on by themselves if it is run again and completes. `depends-on none` goes on without it.
+- Unknown tickets, the ticket itself and cycles are refused in a reply that names them, and then
+  nothing changes. Two commands at once cannot make a cycle: the store checks again when it commits.
+
+Nothing in a ticket's text declares a dependency, as strangers can write there, and no model can.
+
+**Another project** can be named only if the operator lists it in `workflow.depends_on_projects`. The
+ticket then shows the reference and the state of that task, and nothing else about it. A project that is
+not listed gets the same answer as one that does not exist.
+
+### Overlap
+
+A design can name the files and directories it will change, under **Areas**, so whoever approves it sees
+them. A task claims its areas when implementation starts, and adds what each round really changed. A
+second task whose areas overlap waits for the first to finish, which means merged or closed when it has a
+pull request. Areas are compared per repository, as paths, ignoring case.
+
+- A design that names no area neither waits nor holds back others until it has changed something.
+- A task that has claimed areas never waits, so two tasks cannot wait for each other.
+- `workflow.overlap: allow` turns waiting off for a project. For one task, the operator of the
+  installation can resume it, from the console or the shell. A maintainer's comment cannot.
+
+### What survives
+
+Who waits for whom is stored with the tasks. The end of a task and the signal to those waiting for it
+are one transaction, so a restart loses neither, and nothing polls.
 
 ## Delivery semantics
 
@@ -106,6 +151,7 @@ with at least `MinApprovePermission`:
 | `/goblins resume`       | Return from `blocked` or `quota-paused`               |
 | `/goblins cancel`       | Stop everything and clean up                          |
 | `/goblins retry`        | Run a `failed` task again, from the step that failed  |
+| `/goblins depends-on <ticket>...` | Start only once those are done; `none` clears it. See [Dependencies](#dependencies) |
 | `/goblins deploy <sha>` | Approve deploying that commit, when the project's environment asks (`approve: true`) |
 
 On pull requests somebody else wrote, `@<handle> review` and `@<handle> fix` are commands too, if the
@@ -342,6 +388,20 @@ Back up by copying the SQLite file while stopped, or with `pg_dump`.
 Limits apply to heavy jobs, which are those with a limit key such as an agent account.
 Comments and notifications never wait for a long agent run.
 
+### Whose turn it is
+
+Among the jobs that may start, in this order:
+
+1. the highest priority;
+2. the project running the fewest agents;
+3. the project whose last agent started the longest ago;
+4. the task with the longest chain of tasks waiting for it, which is the critical path;
+5. the oldest.
+
+So a project with a hundred tickets cannot keep one with a single ticket waiting for long, and the
+critical path counts within a project's own turn. All of this is in the database: no service outside of
+the installation takes part, and installations know nothing of each other.
+
 ### Failure handling
 
 | Handler result                                | Effect                                    |
@@ -396,7 +456,7 @@ section expanded instead.
 
 Prompts guide the model; they are not the security boundary. These are enforced in Go:
 
-- A model's output only ever becomes questions or a design. A reply that says "approved", or
+- A model's output only ever becomes questions, a design or, for an investigation, a report. A reply that says "approved", or
   a design that contains `/approve-design 1`, is just text in a design that still needs a
   person. Comments by automation are ignored, so posting it does nothing.
 - Implementation and publishing recheck, right before running, that an approval exists for the

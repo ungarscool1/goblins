@@ -224,6 +224,56 @@ the ticket or the implementer. A manifest may
 name them only with `manifest_secrets: true`. They are the one kind of credential a sandbox may hold
 ([ADR 0008](adr/0008-runner-and-sandbox.md)); agents and production credentials never reach a check.
 
+## Workflow
+
+```yaml
+projects:
+  - id: app
+    workflow:
+      template: issue-to-draft
+      labels: [{label: question, template: investigation}]
+      overlap: wait
+      depends_on_projects: [lib]
+      requires: [scm.review_threads.reply]
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `template` | `issue-to-draft` | What new tickets run. See [templates](blueprints.md#templates) |
+| `labels` | none | Another template for tickets with a label |
+| `overlap` | `wait` | Whether a task waits for another one [changing the same areas](workflow.md#overlap): `wait` or `allow` |
+| `depends_on_projects` | none | Other projects of this installation whose tickets this one's may [wait for](workflow.md#dependencies). Their state becomes visible on this project's tickets |
+| `requires` | none | [Capabilities](providers.md) its tracker, SCM, agents, runtimes and review provider must have. Startup fails if one lacks any |
+
+`templates`, at the top level, holds your own templates.
+
+## Profiles
+
+A profile is a set of project settings that several projects share:
+
+```yaml
+profiles:
+  careful:
+    validation: checks
+    policy: {intake_label: goblins, max_changed_files: 20}
+    stages:
+      planner: {agent: claude, runtime: docker, model: opus}
+      implementer: {agent: claude, runtime: docker, model: sonnet}
+projects:
+  - {id: web, profile: careful, tracker: github, scm: github, repository: acme/web}
+  - id: api
+    profile: careful
+    tracker: jira
+    scm: github
+    repository: acme/api
+    stages: {implementer: {model: opus}}   # the rest of the stage comes from the profile
+```
+
+- It can hold `validation`, `review`, `notification`, `stages`, `policy`, `workflow` and
+  `communication`. It cannot name a tracker, an SCM or a repository, so it works with any.
+- What a project sets wins, setting by setting, `false` included. A list replaces the profile's list.
+- `goblins config render` shows projects with their profile applied.
+
 ## Commands on other people's pull requests
 
 `policy.pull_request_commands` lets people with access ask for a review of, or a fix on, a pull request

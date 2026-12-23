@@ -153,6 +153,10 @@ func TestTemplateIsPickedByTheProjectAndItsLabels(t *testing.T) {
 
 	p.Template = core.TemplateReview
 	mustIgnore(t, open(maintainer))
+	p.Approval = ApprovalProfile{Unattended: true, Label: "go"}
+	mustIgnore(t, Decide(nil, core.Event{Project: "p", Type: core.EventIssueLabeled, Label: "go",
+		Subject: subj, Actor: maintainer, Issue: &core.Issue{Title: "x", Open: true}},
+		writeFacts(), p))
 
 	// A template that was removed stops its tasks, rather than falling back to another.
 	task := at(core.StateWaitingForUser, "")

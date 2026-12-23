@@ -35,6 +35,10 @@ projects:
     event_sources: [main]
     repository: example/demo
     base_branch: main
+    # What tickets run, and what they wait for. See docs/blueprints.md and docs/workflow.md.
+    # workflow:
+    #   template: issue-to-draft
+    #   labels: [{label: question, template: investigation}]
     # Refused without these, unless the project names a validation and a review.
     policy: {allow_unvalidated_draft_pr: true, allow_skipped_review: true}
     stages:

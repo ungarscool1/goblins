@@ -45,11 +45,11 @@ func (a ApprovalProfile) denied() []string { return a.DeniedPaths }
 // intakeRefusal says why an event does not start work, or nothing. The unattended label
 // starts work too, from someone allowed to approve, as it is the stronger signal.
 func intakeRefusal(ev core.Event, f Facts, p Policy) string {
-	if unattendedSignal(ev, f, p) {
-		return ""
-	}
 	if t, ok := p.FindTemplate(p.Template); ok && t.ReviewsOnly() {
 		return "this project only reviews pull requests"
+	}
+	if unattendedSignal(ev, f, p) {
+		return ""
 	}
 	if p.IntakeLabel != "" && (ev.Type != core.EventIssueLabeled || ev.Label != p.IntakeLabel) {
 		return "intake label not applied"
