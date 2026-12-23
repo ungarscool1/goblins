@@ -144,6 +144,33 @@ func runGraph(t *testing.T, build func(t *testing.T) core.StateStore) {
 		}
 	})
 
+	t.Run("two commands at once cannot make a cycle", func(t *testing.T) {
+		s := build(t)
+		addTask(t, s, "a")
+		addTask(t, s, "b")
+		var commits []core.StateCommit
+		for _, pair := range [][2]string{{"a", "b"}, {"b", "a"}} {
+			task, err := s.GetTask(ctx, pair[0])
+			must(t, err)
+			_, _, err = s.AppendEvent(ctx, event("race-"+pair[0], pair[0]))
+			must(t, err)
+			ev, err := s.ClaimEvent(ctx, "w", time.Minute, t0)
+			if err != nil || ev == nil {
+				t.Fatalf("claim: %+v %v", ev, err)
+			}
+			commits = append(commits, core.StateCommit{EventSeq: ev.Seq, EventOwner: "w",
+				Task: &task, ExpectedVersion: task.Version, Waits: &[]string{pair[1]}, Now: t0})
+		}
+		results := make(chan error, len(commits))
+		for _, c := range commits {
+			go func() { results <- s.Commit(ctx, c) }()
+		}
+		first, second := <-results, <-results
+		if (first == nil) == (second == nil) {
+			t.Fatalf("want exactly one accepted: %v, %v", first, second)
+		}
+	})
+
 	t.Run("exclusive claims do not overlap", func(t *testing.T) {
 		s := build(t)
 		for _, id := range []string{"a", "b", "c"} {
